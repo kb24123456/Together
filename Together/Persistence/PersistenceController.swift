@@ -26,6 +26,16 @@ struct PersistenceController {
     }()
 
     init(inMemory: Bool = false) throws {
+        #if TOGETHER_DEMO
+        if !inMemory {
+            try ScreenshotDemoData.validateIdentity(bundleIdentifier: Bundle.main.bundleIdentifier)
+            guard FileManager.default.containerURL(
+                forSecurityApplicationGroupIdentifier: TogetherBuildIdentity.appGroupIdentifier
+            ) != nil else {
+                throw PersistenceStartupFailure(summary: "Demo App Group unavailable; refusing a fallback store.")
+            }
+        }
+        #endif
         StartupTrace.mark("PersistenceController.init.begin inMemory=\(inMemory)")
 
         var firstError = ""
@@ -66,6 +76,11 @@ struct PersistenceController {
 
         do {
             try seedIfNeeded(container: container, includeMockData: inMemory)
+            #if TOGETHER_DEMO
+            if !inMemory {
+                try ScreenshotDemoData.seedIfNeeded(in: container)
+            }
+            #endif
         } catch {
             errorOut = "seedIfNeeded: \(error)"
             return nil
@@ -101,12 +116,21 @@ struct PersistenceController {
                 cloudKitDatabase: .none
             )
         } else {
+            #if TOGETHER_DEMO
+            configuration = ModelConfiguration(
+                "TogetherDemoStore",
+                schema: schema,
+                url: persistentStoreURL,
+                cloudKitDatabase: .none
+            )
+            #else
             configuration = ModelConfiguration(
                 "TogetherStore",
                 schema: schema,
                 url: persistentStoreURL,
                 cloudKitDatabase: .private(CloudKitSyncConfiguration.defaultContainerIdentifier)
             )
+            #endif
         }
 
         return try ModelContainer(
@@ -129,7 +153,7 @@ struct PersistenceController {
             if FileManager.default.fileExists(atPath: appGroupContainerURL.path) == false {
                 try? FileManager.default.createDirectory(at: appGroupContainerURL, withIntermediateDirectories: true)
             }
-            return appGroupContainerURL.appending(path: "Together.store")
+            return appGroupContainerURL.appending(path: "\(TogetherBuildIdentity.storeName).store")
         }
 
         let applicationSupportDirectory = FileManager.default.urls(
@@ -137,13 +161,13 @@ struct PersistenceController {
             in: .userDomainMask
         ).first ?? URL.documentsDirectory
 
-        let directory = applicationSupportDirectory.appendingPathComponent("Together", isDirectory: true)
+        let directory = applicationSupportDirectory.appendingPathComponent(TogetherBuildIdentity.storeName, isDirectory: true)
 
         if FileManager.default.fileExists(atPath: directory.path) == false {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
 
-        return directory.appendingPathComponent("Together.store")
+        return directory.appendingPathComponent("\(TogetherBuildIdentity.storeName).store")
     }
 
     static var persistentStoreSupportURL: URL {

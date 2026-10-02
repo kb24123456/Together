@@ -1,0 +1,4 @@
+{
+  "zh-Hans": "一二 2.0 (58) 发布候选。\n请验证：旧版覆盖升级与已有任务保留；待办/定期的创建、编辑、完成；拍照或文字导入后先确认草稿；通知、系统闹钟和实时活动；主屏幕小组件与回到 App；iCloud 同步和恢复；关于页隐私政策、条款与邮件反馈。\n小组件为只读概览，点击进入 App。候选已使用 Production CloudKit 签名，生产 schema 与真实恢复结果仍需验收。请勿为测试直接删除唯一设备上的真实数据。",
+  "en-US": "Version 2.0 (58) release candidate.\nPlease check upgrade with existing data, task and recurring-task creation/editing/completion, photo or text import with draft confirmation, reminders and Live Activities, read-only Home Screen widgets, iCloud sync and restore, and policy/support links.\nThe build is signed for Production CloudKit. Production schema and actual device restore still need verification. Do not delete the only copy of real data for testing."
+}

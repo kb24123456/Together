@@ -3,6 +3,7 @@ import Foundation
 nonisolated enum TaskSnoozeOption: Sendable, Hashable {
     case tomorrow
     case nextMonday
+    case nextWorkday
     case minutes(Int)
     case custom(date: Date, hasExplicitTime: Bool)
 }
@@ -33,6 +34,13 @@ nonisolated enum TaskSnoozeDateCalculator {
                 currentDueAt: currentDueAt,
                 hasExplicitTime: hasExplicitTime,
                 targetDay: monday,
+                calendar: calendar
+            )
+        case .nextWorkday:
+            return datePreservingTime(
+                currentDueAt: currentDueAt,
+                hasExplicitTime: hasExplicitTime,
+                targetDay: ChineseWorkdayCalendar.nextWorkday(after: now, calendar: calendar),
                 calendar: calendar
             )
         case let .minutes(minutes):

@@ -13,8 +13,12 @@ enum ICloudStatus: Equatable, Sendable {
 enum ICloudStatusService {
     /// Checks the current iCloud account status.
     static func checkStatus(
-        container: CKContainer = CKContainer(identifier: CloudKitSyncConfiguration.defaultContainerIdentifier)
+        container: CKContainer? = nil
     ) async -> ICloudStatus {
+        #if TOGETHER_DEMO
+        return .noAccount
+        #else
+        let container = container ?? CKContainer(identifier: CloudKitSyncConfiguration.defaultContainerIdentifier)
         do {
             let status = try await container.accountStatus()
             switch status {
@@ -34,12 +38,18 @@ enum ICloudStatusService {
         } catch {
             return .couldNotDetermine
         }
+        #endif
     }
 
     /// Returns the current user's iCloud record ID, or nil if unavailable.
     static func currentUserRecordID(
-        container: CKContainer = CKContainer(identifier: CloudKitSyncConfiguration.defaultContainerIdentifier)
+        container: CKContainer? = nil
     ) async -> CKRecord.ID? {
-        try? await container.userRecordID()
+        #if TOGETHER_DEMO
+        return nil
+        #else
+        let container = container ?? CKContainer(identifier: CloudKitSyncConfiguration.defaultContainerIdentifier)
+        return try? await container.userRecordID()
+        #endif
     }
 }

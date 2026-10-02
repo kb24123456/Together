@@ -101,6 +101,9 @@ final class ProfileViewModel {
     }
 
     var iCloudStatusSummary: String {
+        #if TOGETHER_DEMO
+        return "演示数据 · 仅本机"
+        #else
         if isCheckingICloudStatus { return "检查中…" }
 
         switch iCloudStatus {
@@ -110,6 +113,7 @@ final class ProfileViewModel {
         case .couldNotDetermine: return "无法确认"
         case .temporarilyUnavailable: return "暂时不可用"
         }
+        #endif
     }
 
     var appVersionString: String {
@@ -302,6 +306,9 @@ final class ProfileViewModel {
     }
 
     func iCloudStatusDescription(for status: ICloudStatus) -> String {
+        #if TOGETHER_DEMO
+        return "演示版使用独立的本机示例数据，不连接正式版的 iCloud 数据库。"
+        #else
         switch status {
         case .available:
             return "iCloud 已登录，Together 会使用你的私人 iCloud 数据库进行同步与恢复。"
@@ -314,6 +321,7 @@ final class ProfileViewModel {
         case .temporarilyUnavailable:
             return "iCloud 暂时不可用，系统恢复后会继续同步。"
         }
+        #endif
     }
 
     private func resyncReminderNotifications() async {

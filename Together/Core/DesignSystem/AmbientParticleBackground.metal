@@ -29,6 +29,8 @@ float2 ambientHash22(float2 p) {
 
     float2 uv = position / size.y;
     float accumulatedAlpha = 0.0;
+    // Slow both drift and sway together for a relaxed ambient pace.
+    float motionTime = time * 0.30;
 
     // Each layer evaluates only its current cell. Particle centers, sway, and
     // radii stay inside that cell, removing the reference shader's 3x3 search.
@@ -37,7 +39,7 @@ float2 ambientHash22(float2 p) {
         float scale = 14.0 + layerIndex * 15.0;
         float layerSeed = layerIndex * 153.25;
         float layerSpeed = (0.12 + layerIndex * 0.08) * 0.65;
-        float2 st = float2(uv.x, uv.y + time * layerSpeed) * scale;
+        float2 st = float2(uv.x, uv.y + motionTime * layerSpeed) * scale;
         float2 cellID = floor(st);
         float2 cellPosition = fract(st) - 0.5;
         float2 randomPosition = ambientHash22(cellID + layerSeed);
@@ -50,7 +52,7 @@ float2 ambientHash22(float2 p) {
             float2 particlePosition = (randomPosition - 0.5) * 0.64;
             float swaySpeed = 0.65 + randomPosition.x * 1.45;
             float swayAmount = 0.025 + randomPosition.y * 0.040;
-            particlePosition.x += sin(time * swaySpeed + randomPosition.y * 6.2831853) * swayAmount;
+            particlePosition.x += sin(motionTime * swaySpeed + randomPosition.y * 6.2831853) * swayAmount;
 
             float nearWeight = 1.0 - layerIndex / 3.0;
             float darkMinimumRadiusPoints = mix(0.40, 0.60, nearWeight);

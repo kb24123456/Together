@@ -11,7 +11,7 @@ nonisolated struct FollowedTaskSnapshot: Codable, Hashable, Identifiable, Sendab
     var id: UUID { taskID }
 
     var deepLink: URL {
-        URL(string: "together://task/\(taskID.uuidString)")!
+        TogetherBuildIdentity.deepLink("task/\(taskID.uuidString)")
     }
 }
 

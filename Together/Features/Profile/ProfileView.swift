@@ -232,7 +232,7 @@ struct ProfileView: View {
                 ProfileFlatSection(title: "关于") {
                     NavigationLink(value: ProfileRoute.about) {
                         ProfileFlatValueRow(
-                            title: "Together",
+                            title: "一二",
                             value: "版本 \(viewModel.appVersionString)",
                             systemImage: "info.circle"
                         )

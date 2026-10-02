@@ -189,6 +189,7 @@ struct HomeView: View {
         }
         .onDisappear {
             isWeeklyReviewMenuPresented = false
+            viewModel.cancelBatchSelection()
             onInteractionChanged?(false)
         }
         .onChange(of: isRoutinesModePresented) { _, _ in
@@ -196,6 +197,7 @@ struct HomeView: View {
         }
         .onChange(of: viewModel.selectedDateKey) { _, _ in
             dismissWeeklyReviewMenu(restoresAccessibilityFocus: false)
+            viewModel.cancelBatchSelection()
         }
         .onChange(of: appContext.startupRestorePresentationState) { oldValue, newValue in
             guard oldValue.isVisible, newValue == .idle else { return }
@@ -1004,9 +1006,10 @@ struct HomeView: View {
             )
             .modifier(
                 TimelineSwipeActionsModifier(
-                    isEnabled: entry.isCompleted == false,
+                    isEnabled: entry.isCompleted == false && viewModel.isBatchSelecting == false,
                     canDelete: viewModel.canDeleteItem(entry.itemID),
                     snoozeTitle: viewModel.primarySnoozeTitle,
+                    snoozeAccessibilityTitle: viewModel.primarySnoozeAccessibilityTitle,
                     onSnooze: {
                         HomeInteractionFeedback.selection()
                         Task { await viewModel.snoozeItem(entry.itemID) }
@@ -1017,7 +1020,16 @@ struct HomeView: View {
                 )
             )
             .contextMenu {
-                if entry.isCompleted == false {
+                if viewModel.isBatchSelecting == false, entry.isCompleted == false {
+                    if viewModel.canBeginBatchSelection(entry.itemID) {
+                        Button {
+                            HomeInteractionFeedback.selection()
+                            viewModel.beginBatchSelection(from: entry.itemID)
+                        } label: {
+                            Label("批量选择", systemImage: "checkmark.circle")
+                        }
+                    }
+
                     Button {
                         HomeInteractionFeedback.selection()
                         Task { await viewModel.snoozeItemToTomorrow(entry.itemID) }
@@ -1106,15 +1118,28 @@ struct HomeView: View {
             isEditingNotes: false,
             motion: motion,
             requestsInitialTitleFocus: false,
+            isBatchSelecting: viewModel.isBatchSelecting,
+            isBatchSelectable: viewModel.canBatchSelect(entry.itemID),
+            isBatchSelected: viewModel.batchSelectedItemIDs.contains(entry.itemID),
             taskDetailTransition: taskDetailTransition,
             onToggleCompletion: {
+                if viewModel.isBatchSelecting {
+                    HomeInteractionFeedback.selection()
+                    viewModel.toggleBatchSelection(entry.itemID)
+                    return
+                }
                 entry.isCompleted
                     ? HomeInteractionFeedback.selection()
                     : HomeInteractionFeedback.completion()
                 completeTimelineEntry(entry)
             },
             onOpenDetail: {
-                onOpenTaskDetail(.todo(entry.itemID))
+                if viewModel.isBatchSelecting {
+                    HomeInteractionFeedback.selection()
+                    viewModel.toggleBatchSelection(entry.itemID)
+                } else {
+                    onOpenTaskDetail(.todo(entry.itemID))
+                }
             },
             onUpdateTitle: viewModel.updateDraftTitle,
             onUpdateNotes: viewModel.updateDraftNotes,
@@ -1776,6 +1801,9 @@ struct HomeTimelineRow: View {
     let isEditingNotes: Bool
     let motion: TaskExpansionMotion
     let requestsInitialTitleFocus: Bool
+    let isBatchSelecting: Bool
+    let isBatchSelectable: Bool
+    let isBatchSelected: Bool
     let taskDetailTransition: Namespace.ID?
     let inputCommitRequestRevision: UInt
     let onToggleCompletion: () -> Void
@@ -1813,6 +1841,9 @@ struct HomeTimelineRow: View {
         isEditingNotes: Bool,
         motion: TaskExpansionMotion,
         requestsInitialTitleFocus: Bool,
+        isBatchSelecting: Bool = false,
+        isBatchSelectable: Bool = false,
+        isBatchSelected: Bool = false,
         taskDetailTransition: Namespace.ID? = nil,
         inputCommitRequestRevision: UInt = 0,
         onToggleCompletion: @escaping () -> Void,
@@ -1835,6 +1866,9 @@ struct HomeTimelineRow: View {
         self.isEditingNotes = isEditingNotes
         self.motion = motion
         self.requestsInitialTitleFocus = requestsInitialTitleFocus
+        self.isBatchSelecting = isBatchSelecting
+        self.isBatchSelectable = isBatchSelectable
+        self.isBatchSelected = isBatchSelected
         self.taskDetailTransition = taskDetailTransition
         self.inputCommitRequestRevision = inputCommitRequestRevision
         self.onToggleCompletion = onToggleCompletion
@@ -1855,12 +1889,30 @@ struct HomeTimelineRow: View {
         VStack(alignment: .leading, spacing: 0) {
             HomeTimelineRowShell {
                 Button(action: onToggleCompletion) {
-                    timelineSymbol
-                        .frame(width: 44, height: 44)
+                    Group {
+                        if isBatchSelecting {
+                            Image(systemName: isBatchSelected ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 24, weight: .regular))
+                                .foregroundStyle(
+                                    isBatchSelected
+                                        ? AppTheme.colors.selectionTint
+                                        : AppTheme.colors.bodySecondary
+                                )
+                        } else {
+                            timelineSymbol
+                        }
+                    }
+                    .frame(width: 44, height: 44)
                 }
                 .padding(.horizontal, -8)
                 .buttonStyle(.plain)
                 .contentShape(Rectangle())
+                .disabled(isBatchSelecting && !isBatchSelectable)
+                .accessibilityLabel(
+                    isBatchSelecting
+                        ? (isBatchSelected ? "取消选择\(entry.title)" : "选择\(entry.title)")
+                        : (entry.isCompleted ? "恢复\(entry.title)" : "完成\(entry.title)")
+                )
             } content: {
                 VStack(alignment: .leading, spacing: AppTheme.hierarchy.spacing.inline) {
                     titleContent
@@ -1870,6 +1922,7 @@ struct HomeTimelineRow: View {
             .scaleEffect(motion.identityScale, anchor: .topLeading)
             .offset(x: motion.identityOffsetX, y: motion.identityOffsetY)
         }
+        .opacity(isBatchSelecting && !isBatchSelectable ? 0.5 : 1)
         .onAppear {
             titleDraft = expandedTitle
             notesDraft = expandedNotes ?? ""
@@ -2041,9 +2094,14 @@ struct HomeTimelineRow: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .allowsHitTesting(isEditingTitle == false && isEditingNotes == false)
+                    .allowsHitTesting(isEditingTitle == false && isEditingNotes == false && (!isBatchSelecting || isBatchSelectable))
+                    .disabled(isBatchSelecting && !isBatchSelectable)
                     .accessibilityFocused($isTitleAccessibilityFocused)
-                    .accessibilityLabel(isDetailPresented ? "编辑任务标题" : "展开任务")
+                    .accessibilityLabel(
+                        isBatchSelecting
+                            ? (isBatchSelected ? "取消选择\(entry.title)" : "选择\(entry.title)")
+                            : (isDetailPresented ? "编辑任务标题" : "展开任务")
+                    )
                 }
             }
     }
@@ -2414,6 +2472,7 @@ private struct TimelineSwipeActionsModifier: ViewModifier {
     let isEnabled: Bool
     let canDelete: Bool
     let snoozeTitle: String
+    let snoozeAccessibilityTitle: String
     let onSnooze: () -> Void
     let onDelete: () -> Void
 
@@ -2427,6 +2486,7 @@ private struct TimelineSwipeActionsModifier: ViewModifier {
                     } label: {
                         Label(snoozeTitle, systemImage: "calendar.badge.clock")
                     }
+                    .accessibilityLabel(snoozeAccessibilityTitle)
                     .tint(AppTheme.colors.sky)
 
                     if canDelete {

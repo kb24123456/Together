@@ -43,7 +43,9 @@ final class AppBootstrapper {
         do {
             appContext = try AppContext.makeContext()
             self.appContext = appContext
+            #if !TOGETHER_DEMO
             startObservingCloudImports()
+            #endif
         } catch let failure as PersistenceStartupFailure {
             self.appContext = nil
             phase = .persistenceFailed(failure)

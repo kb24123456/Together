@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 「关于 Together」子页面：隐私政��、用户协议、意见反馈、版本号
+/// 「关于一二」子页面：隐私政��、用户协议、意见反馈、版本号
 struct ProfileAboutView: View {
     let appVersion: String
 
@@ -13,7 +13,7 @@ struct ProfileAboutView: View {
                         .font(AppTheme.typography.sized(52))
                         .foregroundStyle(AppTheme.colors.selectionTint)
 
-                    Text("Together")
+                    Text("一二")
                         .font(AppTheme.typography.sized(20, weight: .bold))
                         .foregroundStyle(AppTheme.colors.title)
 
@@ -69,7 +69,7 @@ struct ProfileAboutView: View {
         }
         .applySoftScrollEdgeTransition()
         .background(AppTheme.colors.background.ignoresSafeArea())
-        .navigationTitle("关于 Together")
+        .navigationTitle("关于一二")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

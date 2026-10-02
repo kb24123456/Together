@@ -490,13 +490,13 @@ actor DefaultTaskApplicationService: TaskApplicationServiceProtocol {
             hasExplicitTime: item.hasExplicitTime,
             option: option,
             now: now,
-            calendar: calendar
+            calendar: option == .nextWorkday ? .current : calendar
         )
     }
 
     private func hasExplicitTime(for item: Item, option: TaskSnoozeOption) -> Bool {
         switch option {
-        case .tomorrow, .nextMonday:
+        case .tomorrow, .nextMonday, .nextWorkday:
             return item.hasExplicitTime
         case .minutes:
             return true

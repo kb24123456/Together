@@ -21,7 +21,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        #if !TOGETHER_DEMO
         application.registerForRemoteNotifications()
+        #endif
 
         if let remote = launchOptions?[.remoteNotification] as? [AnyHashable: Any],
            let taskIDString = remote["task_id"] as? String,

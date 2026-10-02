@@ -7,6 +7,7 @@ protocol PeriodicTaskApplicationServiceProtocol: Sendable {
     func reorderTasks(in spaceID: UUID, taskIDs: [UUID]) async throws -> [PeriodicTask]
     func toggleCompletion(in spaceID: UUID, taskID: UUID, referenceDate: Date) async throws -> PeriodicTask
     func deferTaskUntilTomorrow(in spaceID: UUID, taskID: UUID, referenceDate: Date) async throws -> PeriodicTask
+    func deferTaskUntilNextWorkday(in spaceID: UUID, taskID: UUID, referenceDate: Date) async throws -> PeriodicTask
     func deleteTask(in spaceID: UUID, taskID: UUID, actorID: UUID) async throws
     func alarmAuthorizationStatus() async -> RoutineAlarmAuthorizationStatus
     func requestAlarmAuthorization() async throws -> RoutineAlarmAuthorizationStatus
@@ -119,17 +120,33 @@ actor DefaultPeriodicTaskApplicationService: PeriodicTaskApplicationServiceProto
         taskID: UUID,
         referenceDate: Date
     ) async throws -> PeriodicTask {
-        guard var task = try await repository.fetchTask(taskID: taskID),
-              task.spaceID == spaceID else {
-            throw PeriodicTaskError.notFound
-        }
-
         let startOfReferenceDay = Calendar.current.startOfDay(for: referenceDate)
         guard let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: startOfReferenceDay) else {
             throw PeriodicTaskError.notSupported
         }
+        return try await deferTask(in: spaceID, taskID: taskID, until: tomorrow, referenceDate: referenceDate)
+    }
 
-        task.deferredUntil = tomorrow
+    func deferTaskUntilNextWorkday(
+        in spaceID: UUID,
+        taskID: UUID,
+        referenceDate: Date
+    ) async throws -> PeriodicTask {
+        let nextWorkday = ChineseWorkdayCalendar.nextWorkday(after: referenceDate, calendar: .current)
+        return try await deferTask(in: spaceID, taskID: taskID, until: nextWorkday, referenceDate: referenceDate)
+    }
+
+    private func deferTask(
+        in spaceID: UUID,
+        taskID: UUID,
+        until targetDay: Date,
+        referenceDate: Date
+    ) async throws -> PeriodicTask {
+        guard var task = try await repository.fetchTask(taskID: taskID),
+              task.spaceID == spaceID else {
+            throw PeriodicTaskError.notFound
+        }
+        task.deferredUntil = targetDay
         task.updatedAt = .now
         let saved = try await repository.saveTask(task)
         await syncCoordinator.recordLocalChange(

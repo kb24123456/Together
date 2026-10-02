@@ -1068,15 +1068,40 @@ final class RoutinesViewModel {
     }
 
     func deferTaskUntilTomorrow(taskID: UUID) async {
+        await deferTask(taskID: taskID, nextWorkday: false)
+    }
+
+    func deferTaskUntilNextWorkday(taskID: UUID) async {
+        await deferTask(taskID: taskID, nextWorkday: true)
+    }
+
+    var primaryDeferTitle: String {
+        ChineseWorkdayCalendar.quickActionTitle
+    }
+
+    var primaryDeferAccessibilityTitle: String {
+        ChineseWorkdayCalendar.quickActionAccessibilityTitle(from: .now, calendar: .current)
+    }
+
+    private func deferTask(taskID: UUID, nextWorkday: Bool) async {
         guard let spaceID = sessionStore.currentSpace?.id else { return }
         let original = tasks.first { $0.id == taskID }
         let feedbackGeneration = updateFeedbackGeneration
         do {
-            let updated = try await periodicTaskApplicationService.deferTaskUntilTomorrow(
-                in: spaceID,
-                taskID: taskID,
-                referenceDate: .now
-            )
+            let updated: PeriodicTask
+            if nextWorkday {
+                updated = try await periodicTaskApplicationService.deferTaskUntilNextWorkday(
+                    in: spaceID,
+                    taskID: taskID,
+                    referenceDate: .now
+                )
+            } else {
+                updated = try await periodicTaskApplicationService.deferTaskUntilTomorrow(
+                    in: spaceID,
+                    taskID: taskID,
+                    referenceDate: .now
+                )
+            }
             referenceDate = .now
             replaceTask(updated)
             if feedbackGeneration == updateFeedbackGeneration, let original,

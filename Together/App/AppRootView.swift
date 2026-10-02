@@ -228,6 +228,7 @@ struct HomeRootContent: View {
             if isLocked { invalidateUpdateAttention() }
         }
         .onChange(of: displayedRootSurface) { _, _ in
+            appContext.homeViewModel.cancelBatchSelection()
             invalidateUpdateAttention()
             isHomeMascotInteracting = false
             recordHomeMascotActivity()
@@ -454,6 +455,16 @@ struct HomeRootContent: View {
         let showsModePicker = appContext.sessionStore.activeMode == .single
         let isRoutinesModeActive = displayedRootSurface == .routines
 
+        if displayedRootSurface == .today, appContext.homeViewModel.isBatchSelecting {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("取消") {
+                    appContext.homeViewModel.cancelBatchSelection()
+                }
+                .disabled(appContext.homeViewModel.isBatchSnoozing)
+                .accessibilityIdentifier("together.batch-snooze.cancel")
+            }
+        }
+
         ToolbarItem(placement: .principal) {
             ZStack {
                 if showsModePicker {
@@ -530,41 +541,77 @@ struct HomeRootContent: View {
 
     @ToolbarContentBuilder
     private func bottomToolbar(router: AppRouter) -> some ToolbarContent {
-        ToolbarItem(placement: .bottomBar) {
-            Menu {
-                Button(action: openDirectOCRCamera) {
-                    Label("相机", systemImage: "camera")
-                }
-                Button(action: openDirectOCRPhotoPicker) {
-                    Label("照片", systemImage: "photo.on.rectangle")
-                }
-                Button(action: openDirectOCRTextPaste) {
-                    Label("粘贴文字", systemImage: "doc.on.clipboard")
-                }
-            } label: {
-                Label("OCR 导入", systemImage: "doc.text.viewfinder")
-                    .labelStyle(.iconOnly)
+        if displayedRootSurface == .today, appContext.homeViewModel.isBatchSelecting {
+            ToolbarItem(placement: .bottomBar) {
+                Text("已选 \(appContext.homeViewModel.batchSelectedCount) 项")
+                    .foregroundStyle(AppTheme.colors.bodySecondary)
+                    .accessibilityIdentifier("together.batch-snooze.count")
             }
-            .accessibilityIdentifier("together.bottom-toolbar.ocr")
-            .accessibilityHint("拍摄、选择照片或粘贴多行文字生成草稿")
-        }
 
-        ToolbarSpacer(.flexible, placement: .bottomBar)
+            ToolbarSpacer(.flexible, placement: .bottomBar)
 
-        ToolbarItem(placement: .bottomBar) {
-            Button {
-                HomeInteractionFeedback.selection()
-                openContextualComposer(router: router)
-            } label: {
-                Label("新建", systemImage: "plus")
-                .labelStyle(.iconOnly)
+            ToolbarItem(placement: .bottomBar) {
+                Button {
+                    HomeInteractionFeedback.selection()
+                    Task {
+                        let result = await appContext.homeViewModel.snoozeSelectedItemsToNextWorkday()
+                        if displayedRootSurface == .today,
+                           result.succeededCount > 0,
+                           result.failedCount == 0 {
+                            mascotSession.presentBatchSnoozeNotice(count: result.succeededCount)
+                        }
+                    }
+                } label: {
+                    if appContext.homeViewModel.isBatchSnoozing {
+                        ProgressView(
+                            value: Double(appContext.homeViewModel.batchSnoozeCompletedCount),
+                            total: Double(max(appContext.homeViewModel.batchSnoozeTotalCount, 1))
+                        )
+                    } else {
+                        Text("推迟到下个工作日")
+                    }
+                }
+                .disabled(appContext.homeViewModel.batchSelectedCount == 0 || appContext.homeViewModel.isBatchSnoozing)
+                .accessibilityLabel("将已选 \(appContext.homeViewModel.batchSelectedCount) 项推迟到下个工作日")
+                .accessibilityIdentifier("together.batch-snooze.commit")
             }
-            .matchedTransitionSource(
-                id: TaskCreationTransitionSource.addButton,
-                in: taskCreationTransition
-            )
-            .accessibilityIdentifier("together.bottom-toolbar.add")
-            .accessibilityHint("在当前视图下新建一项")
+        } else {
+            ToolbarItem(placement: .bottomBar) {
+                Menu {
+                    Button(action: openDirectOCRCamera) {
+                        Label("相机", systemImage: "camera")
+                    }
+                    Button(action: openDirectOCRPhotoPicker) {
+                        Label("照片", systemImage: "photo.on.rectangle")
+                    }
+                    Button(action: openDirectOCRTextPaste) {
+                        Label("粘贴文字", systemImage: "doc.on.clipboard")
+                    }
+                } label: {
+                    Label("OCR 导入", systemImage: "doc.text.viewfinder")
+                        .labelStyle(.iconOnly)
+                }
+                .accessibilityIdentifier("together.bottom-toolbar.ocr")
+                .accessibilityHint("拍摄、选择照片或粘贴多行文字生成草稿")
+            }
+
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+
+            ToolbarItem(placement: .bottomBar) {
+                Button {
+                    HomeInteractionFeedback.selection()
+                    openContextualComposer(router: router)
+                } label: {
+                    Label("新建", systemImage: "plus")
+                        .labelStyle(.iconOnly)
+                }
+                .matchedTransitionSource(
+                    id: TaskCreationTransitionSource.addButton,
+                    in: taskCreationTransition
+                )
+                .accessibilityIdentifier("together.bottom-toolbar.add")
+                .accessibilityHint("在当前视图下新建一项")
+            }
         }
     }
 

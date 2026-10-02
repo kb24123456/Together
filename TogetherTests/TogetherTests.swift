@@ -82,6 +82,46 @@ struct TogetherTests {
             == DateComponents(year: 2030, month: 6, day: 24, hour: 9, minute: 30))
     }
 
+    @Test func chineseQuickSnoozeSkipsHolidaysAndRecognizesMakeupWeekends() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Shanghai"))
+
+        func day(_ year: Int, _ month: Int, _ day: Int, hour: Int = 12) throws -> Date {
+            try #require(calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour)))
+        }
+
+        let cases: [(Date, Date)] = [
+            (try day(2026, 9, 24), try day(2026, 9, 28)), // Mid-Autumn Festival
+            (try day(2026, 9, 18), try day(2026, 9, 20)), // Sunday makeup workday
+            (try day(2026, 10, 9), try day(2026, 10, 10)), // Saturday makeup workday
+            (try day(2026, 2, 13), try day(2026, 2, 14)), // before Spring Festival
+            (try day(2026, 2, 14), try day(2026, 2, 24)), // Spring Festival block
+            (try day(2026, 1, 3), try day(2026, 1, 4)), // Sunday makeup workday
+            (try day(2026, 6, 18), try day(2026, 6, 22)), // Dragon Boat Festival
+            (try day(2026, 9, 21), try day(2026, 9, 22)) // ordinary weekday
+        ]
+        for (actionDay, expected) in cases {
+            #expect(calendar.isDate(
+                ChineseWorkdayCalendar.nextWorkday(after: actionDay, calendar: calendar),
+                inSameDayAs: expected
+            ))
+        }
+
+        let priorDue = try day(2026, 9, 21, hour: 9)
+        let result = TaskSnoozeDateCalculator.dueDate(
+            currentDueAt: priorDue,
+            hasExplicitTime: true,
+            option: .nextWorkday,
+            now: try day(2026, 9, 24),
+            calendar: calendar
+        )
+        #expect(calendar.dateComponents([.year, .month, .day, .hour], from: result)
+            == DateComponents(year: 2026, month: 9, day: 28, hour: 9))
+        #expect(ChineseWorkdayCalendar.quickActionTitle == "推迟到下个工作日")
+        #expect(ChineseWorkdayCalendar.quickActionAccessibilityTitle(from: try day(2026, 9, 24), calendar: calendar)
+            .contains("9月28日"))
+    }
+
     @Test func taskLifecycleEventsAreAtomicWithTaskMutationsAndDeletedWithTask() async throws {
         let container = makeTaskSubtaskModelContainer()
         let repository = LocalItemRepository(container: container)
@@ -2335,6 +2375,31 @@ struct TogetherTests {
         #expect(viewModel.currentTasks.map(\.id) == [task.id])
     }
 
+    @Test func routineQuickDeferPersistsNextChineseWorkdayWithoutChangingRule() async throws {
+        let container = makeTaskSubtaskModelContainer()
+        let repository = LocalPeriodicTaskRepository(container: container)
+        let task = makePeriodicTask(title: "节后再做", cycle: .weekly)
+        _ = try await repository.saveTask(task)
+        let service = DefaultPeriodicTaskApplicationService(
+            repository: repository,
+            reminderScheduler: MockReminderScheduler(),
+            syncCoordinator: NoOpSyncCoordinator()
+        )
+        let calendar = Calendar.current
+        let actionDay = try #require(calendar.date(from: DateComponents(year: 2026, month: 9, day: 24, hour: 12)))
+        let targetDay = try #require(calendar.date(from: DateComponents(year: 2026, month: 9, day: 28)))
+
+        let deferred = try await service.deferTaskUntilNextWorkday(
+            in: MockDataFactory.singleSpaceID,
+            taskID: task.id,
+            referenceDate: actionDay
+        )
+
+        #expect(calendar.isDate(try #require(deferred.deferredUntil), inSameDayAs: targetDay))
+        #expect(deferred.reminderRules == task.reminderRules)
+        #expect(try await repository.fetchTask(taskID: task.id)?.deferredUntil == deferred.deferredUntil)
+    }
+
     @Test func legacyCreatorRoutineCanBeDeletedInsideCurrentPersonalSpace() async throws {
         let container = makeTaskSubtaskModelContainer()
         let context = ModelContext(container)
@@ -2677,9 +2742,88 @@ struct TogetherTests {
 
         await viewModel.snoozeItem(snoozed.id)
 
-        #expect(taskApplicationService.capturedSnoozeOption == .tomorrow)
+        #expect(taskApplicationService.capturedSnoozeOption == .nextWorkday)
         #expect(viewModel.activeTimelineEntries.map(\.title) == ["后面的任务", "要推迟"])
         #expect(viewModel.item(for: snoozed.id)?.dueAt == laterDue)
+    }
+
+    @Test func batchSnoozeSelectsOnlyEarlierTasksInStartingDateGroup() async throws {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let sourceDay = try #require(calendar.date(byAdding: .day, value: -1, to: today))
+        let targetDay = ChineseWorkdayCalendar.nextWorkday(after: .now, calendar: calendar)
+        var timed = makeHomeFilterItem(title: "带时间", completedAt: nil, status: .inProgress)
+        timed.dueAt = calendar.date(bySettingHour: 9, minute: 30, second: 0, of: sourceDay)
+        timed.hasExplicitTime = true
+        timed.remindAt = timed.dueAt?.addingTimeInterval(-1_800)
+        var dateOnly = makeHomeFilterItem(title: "只有日期", completedAt: nil, status: .inProgress)
+        dateOnly.dueAt = sourceDay
+        var later = makeHomeFilterItem(title: "未来任务", completedAt: nil, status: .inProgress)
+        later.dueAt = targetDay
+        let repository = MockItemRepository(items: [timed, dateOnly, later])
+        let service = DefaultTaskApplicationService(
+            itemRepository: repository,
+            syncCoordinator: NoOpSyncCoordinator(),
+            reminderScheduler: MockReminderScheduler()
+        )
+        let sessionStore = SessionStore()
+        sessionStore.seedMock(currentUser: MockDataFactory.makeCurrentUser(), singleSpace: MockDataFactory.makeSingleSpace())
+        let model = HomeViewModel(sessionStore: sessionStore, taskApplicationService: service, itemRepository: repository)
+        await model.reload()
+        model.selectDate(sourceDay)
+
+        model.beginBatchSelection(from: timed.id)
+        #expect(model.batchSelectedCount == 1)
+        #expect(model.canBatchSelect(dateOnly.id))
+        #expect(model.canBatchSelect(later.id) == false)
+        model.toggleBatchSelection(dateOnly.id)
+        model.toggleBatchSelection(later.id)
+        #expect(model.batchSelectedCount == 2)
+
+        let result = await model.snoozeSelectedItemsToNextWorkday()
+        #expect(result == HomeBatchSnoozeResult(succeededCount: 2, failedCount: 0))
+        #expect(model.isBatchSelecting == false)
+        let savedTimed = try #require(model.item(for: timed.id))
+        let savedDateOnly = try #require(model.item(for: dateOnly.id))
+        #expect(calendar.isDate(try #require(savedTimed.dueAt), inSameDayAs: targetDay))
+        #expect(calendar.dateComponents([.hour, .minute], from: try #require(savedTimed.dueAt))
+            == DateComponents(hour: 9, minute: 30))
+        #expect(savedTimed.remindAt?.timeIntervalSince(try #require(savedTimed.dueAt)) == -1_800)
+        #expect(calendar.isDate(try #require(savedDateOnly.dueAt), inSameDayAs: targetDay))
+        #expect(savedDateOnly.hasExplicitTime == false)
+        #expect(model.item(for: later.id)?.dueAt == targetDay)
+    }
+
+    @Test func batchSnoozeKeepsFailedItemsSelectedForRetry() async throws {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let sourceDay = try #require(calendar.date(byAdding: .day, value: -1, to: today))
+        var succeeds = makeHomeFilterItem(title: "成功", completedAt: nil, status: .inProgress)
+        succeeds.dueAt = sourceDay
+        var fails = makeHomeFilterItem(title: "失败", completedAt: nil, status: .inProgress)
+        fails.dueAt = sourceDay
+        var saved = succeeds
+        saved.dueAt = ChineseWorkdayCalendar.nextWorkday(after: .now, calendar: calendar)
+        let service = CapturingTaskApplicationService()
+        service.snoozeItemsToReturn[succeeds.id] = saved
+        service.snoozeFailureIDs.insert(fails.id)
+        let sessionStore = SessionStore()
+        sessionStore.seedMock(currentUser: MockDataFactory.makeCurrentUser(), singleSpace: MockDataFactory.makeSingleSpace())
+        let model = HomeViewModel(
+            sessionStore: sessionStore,
+            taskApplicationService: service,
+            itemRepository: MockItemRepository(items: [succeeds, fails])
+        )
+        await model.reload()
+        model.selectDate(sourceDay)
+        model.beginBatchSelection(from: succeeds.id)
+        model.toggleBatchSelection(fails.id)
+
+        let result = await model.snoozeSelectedItemsToNextWorkday()
+        #expect(result == HomeBatchSnoozeResult(succeededCount: 1, failedCount: 1))
+        #expect(model.isBatchSelecting)
+        #expect(model.batchSelectedItemIDs == Set([fails.id]))
+        #expect(model.operationErrorMessage?.contains("可重试") == true)
     }
 
     @Test func overdueRescheduleToTodayMovesItemBackToPrimaryTimeline() async throws {
@@ -4956,6 +5100,18 @@ private final class CapturingPeriodicTaskApplicationService: PeriodicTaskApplica
         return tasks[index]
     }
 
+    func deferTaskUntilNextWorkday(
+        in spaceID: UUID,
+        taskID: UUID,
+        referenceDate: Date
+    ) async throws -> PeriodicTask {
+        guard let index = tasks.firstIndex(where: { $0.id == taskID }) else {
+            throw PeriodicTaskError.notFound
+        }
+        tasks[index].deferredUntil = ChineseWorkdayCalendar.nextWorkday(after: referenceDate, calendar: .current)
+        return tasks[index]
+    }
+
     func deleteTask(in spaceID: UUID, taskID: UUID, actorID: UUID) async throws {
         tasks.removeAll { $0.id == taskID }
     }
@@ -4994,6 +5150,8 @@ private final class CapturingNotificationService: NotificationServiceProtocol, @
 @MainActor
 private final class CapturingTaskApplicationService: TaskApplicationServiceProtocol, @unchecked Sendable {
     var capturedSnoozeOption: TaskSnoozeOption?
+    var snoozeItemsToReturn: [UUID: Item] = [:]
+    var snoozeFailureIDs: Set<UUID> = []
     var completionItemToReturn: Item?
     var snoozeItemToReturn: Item?
     var capturedRescheduleDueAt: Date?
@@ -5105,6 +5263,8 @@ private final class CapturingTaskApplicationService: TaskApplicationServiceProto
         option: TaskSnoozeOption
     ) async throws -> Item {
         capturedSnoozeOption = option
+        if snoozeFailureIDs.contains(taskID) { throw RepositoryError.invalidInput("snooze failed") }
+        if let item = snoozeItemsToReturn[taskID] { return item }
         if let snoozeItemToReturn {
             return snoozeItemToReturn
         }

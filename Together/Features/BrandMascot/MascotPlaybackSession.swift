@@ -128,6 +128,16 @@ final class MascotPlaybackSession {
         ))
     }
 
+    func presentBatchSnoozeNotice(count: Int) {
+        guard count > 0, !isEditing, homeContext.isVisible else { return }
+        let id = UUID()
+        let message = "已推迟 \(count) 项到下个工作日"
+        noticeTask?.cancel()
+        noticeTask = nil
+        noticeID = id
+        visual.showNotice(MascotNoticeRequest(id: id, message: message, announcement: message))
+    }
+
     func cancelUpdateNotice() {
         noticeTask?.cancel()
         noticeTask = nil

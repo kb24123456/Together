@@ -75,6 +75,11 @@ struct HomeOverdueBatchRescheduleResult: Equatable, Sendable {
     }
 }
 
+struct HomeBatchSnoozeResult: Equatable, Sendable {
+    let succeededCount: Int
+    let failedCount: Int
+}
+
 enum HomeTimelineTimingUrgency: Hashable {
     case normal
     case imminent
@@ -165,6 +170,11 @@ final class HomeViewModel {
     var weeklyCompletedSheetItems: [Item] = []
     var weeklyCompletedEntryCount = 0
     var isPerformingSnooze = false
+    private(set) var batchSelectionAnchorDay: Date?
+    private(set) var batchSelectedItemIDs: Set<UUID> = []
+    private(set) var isBatchSnoozing = false
+    private(set) var batchSnoozeCompletedCount = 0
+    private(set) var batchSnoozeTotalCount = 0
     var isOverdueSheetPresented = false
 
     init(
@@ -361,8 +371,128 @@ final class HomeViewModel {
     }
 
     func selectDate(_ date: Date) {
+        cancelBatchSelection()
         selectedDate = date
         isOverdueSheetPresented = false
+    }
+
+    var isBatchSelecting: Bool { batchSelectionAnchorDay != nil }
+    var batchSelectedCount: Int { batchSelectedItemIDs.count }
+
+    func canBeginBatchSelection(_ itemID: UUID) -> Bool {
+        guard isBatchSelecting == false,
+              isPerformingSnooze == false,
+              let item = primaryIncompleteTimelineItems.first(where: { $0.id == itemID })
+        else { return false }
+        let targetDay = ChineseWorkdayCalendar.nextWorkday(after: .now, calendar: .current)
+        return plannedDay(for: item) < targetDay
+    }
+
+    func beginBatchSelection(from itemID: UUID) {
+        guard canBeginBatchSelection(itemID), let item = item(for: itemID) else { return }
+        batchSelectionAnchorDay = plannedDay(for: item)
+        batchSelectedItemIDs = [itemID]
+        operationErrorMessage = nil
+    }
+
+    func canBatchSelect(_ itemID: UUID) -> Bool {
+        guard let anchorDay = batchSelectionAnchorDay,
+              let item = primaryIncompleteTimelineItems.first(where: { $0.id == itemID })
+        else { return false }
+        let targetDay = ChineseWorkdayCalendar.nextWorkday(after: .now, calendar: .current)
+        return plannedDay(for: item) == anchorDay && plannedDay(for: item) < targetDay
+    }
+
+    func toggleBatchSelection(_ itemID: UUID) {
+        guard isBatchSnoozing == false, canBatchSelect(itemID) else { return }
+        if batchSelectedItemIDs.contains(itemID) {
+            batchSelectedItemIDs.remove(itemID)
+        } else {
+            batchSelectedItemIDs.insert(itemID)
+        }
+    }
+
+    func cancelBatchSelection() {
+        batchSelectionAnchorDay = nil
+        batchSelectedItemIDs.removeAll()
+    }
+
+    func snoozeSelectedItemsToNextWorkday() async -> HomeBatchSnoozeResult {
+        guard isBatchSnoozing == false,
+              isPerformingSnooze == false,
+              let anchorDay = batchSelectionAnchorDay,
+              let spaceID = sessionStore.currentSpace?.id,
+              let actorID = sessionStore.currentUser?.id
+        else { return HomeBatchSnoozeResult(succeededCount: 0, failedCount: 0) }
+
+        let referenceDate = Date.now
+        let localCalendar = Calendar.current
+        let targetDay = ChineseWorkdayCalendar.nextWorkday(after: referenceDate, calendar: localCalendar)
+        let candidates = primaryIncompleteTimelineItems.filter {
+            batchSelectedItemIDs.contains($0.id)
+                && plannedDay(for: $0) == anchorDay
+                && plannedDay(for: $0) < targetDay
+        }
+        guard candidates.isEmpty == false else {
+            cancelBatchSelection()
+            return HomeBatchSnoozeResult(succeededCount: 0, failedCount: 0)
+        }
+
+        operationErrorMessage = nil
+        isBatchSnoozing = true
+        batchSnoozeCompletedCount = 0
+        batchSnoozeTotalCount = candidates.count
+        defer {
+            isBatchSnoozing = false
+            batchSnoozeCompletedCount = 0
+            batchSnoozeTotalCount = 0
+        }
+
+        var savedItems: [Item] = []
+        var failedIDs: Set<UUID> = []
+        for item in candidates {
+            let dueAt = TaskSnoozeDateCalculator.dueDate(
+                currentDueAt: item.dueAt,
+                hasExplicitTime: item.hasExplicitTime,
+                option: .nextWorkday,
+                now: referenceDate,
+                calendar: localCalendar
+            )
+            do {
+                let saved = try await taskApplicationService.snoozeTask(
+                    in: spaceID,
+                    taskID: item.id,
+                    actorID: actorID,
+                    option: .custom(date: dueAt, hasExplicitTime: item.hasExplicitTime)
+                )
+                savedItems.append(saved)
+            } catch {
+                failedIDs.insert(item.id)
+            }
+            batchSnoozeCompletedCount += 1
+        }
+
+        if savedItems.isEmpty == false {
+            withAnimation(.smooth(duration: 0.28)) {
+                for saved in savedItems { replaceItemPreservingOrder(saved) }
+            }
+            emitTaskMutation(spaceID: spaceID)
+        }
+        if batchSelectionAnchorDay == anchorDay {
+            if failedIDs.isEmpty {
+                cancelBatchSelection()
+            } else {
+                batchSelectedItemIDs = failedIDs
+                operationErrorMessage = savedItems.isEmpty
+                    ? "\(failedIDs.count) 项推迟失败，可重试。"
+                    : "已推迟 \(savedItems.count) 项，\(failedIDs.count) 项失败，可重试。"
+            }
+        }
+        return HomeBatchSnoozeResult(succeededCount: savedItems.count, failedCount: failedIDs.count)
+    }
+
+    private func plannedDay(for item: Item) -> Date {
+        Calendar.current.startOfDay(for: item.dueAt ?? selectedDate)
     }
 
     func presentOverdueSheet() {
@@ -404,6 +534,7 @@ final class HomeViewModel {
         reason: HomeReloadReason = .userInitiated
     ) async {
         guard let spaceID = sessionStore.currentSpace?.id else {
+            cancelBatchSelection()
             items = []
             weeklyCompletedSheetItems = []
             weeklyCompletedEntryCount = 0
@@ -443,6 +574,10 @@ final class HomeViewModel {
                 items = fetchedItems
             }
             insertedItemIDs = persistedInsertedIDs.union(nextInsertedIDs).union(arrivedIDs)
+            if isBatchSelecting, isBatchSnoozing == false {
+                batchSelectedItemIDs = Set(batchSelectedItemIDs.filter { canBatchSelect($0) })
+                if batchSelectedItemIDs.isEmpty { cancelBatchSelection() }
+            }
             loadState = .loaded
             reloadRevision += 1
             if overdueEntryCount == 0 {
@@ -1049,15 +1184,19 @@ final class HomeViewModel {
     }
 
     var primarySnoozeTitle: String {
-        isFriday ? "推迟到下周一" : "推迟到明天"
+        ChineseWorkdayCalendar.quickActionTitle
+    }
+
+    var primarySnoozeAccessibilityTitle: String {
+        ChineseWorkdayCalendar.quickActionAccessibilityTitle(from: .now, calendar: .current)
     }
 
     var isFriday: Bool {
-        calendar.component(.weekday, from: .now) == 6
+        Calendar.current.component(.weekday, from: .now) == 6
     }
 
     private var primarySnoozeOption: TaskSnoozeOption {
-        isFriday ? .nextMonday : .tomorrow
+        .nextWorkday
     }
 
     @discardableResult
@@ -1828,7 +1967,7 @@ final class HomeViewModel {
             let spaceID = sessionStore.currentSpace?.id,
             let actorID = sessionStore.currentUser?.id
         else { return }
-        guard isPerformingSnooze == false else { return }
+        guard isPerformingSnooze == false, isBatchSelecting == false else { return }
 
         guard let original = item(for: itemID) else { return }
         isPerformingSnooze = true

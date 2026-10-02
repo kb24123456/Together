@@ -509,10 +509,12 @@ struct RoutinesListContent: View {
             RoutineSwipeActionsModifier(
                 isEnabled: true,
                 canDelete: viewModel.canDeletePeriodicTask(task),
+                deferTitle: viewModel.primaryDeferTitle,
+                deferAccessibilityTitle: viewModel.primaryDeferAccessibilityTitle,
                 onDefer: {
                     HomeInteractionFeedback.selection()
                     Task {
-                        await viewModel.deferTaskUntilTomorrow(taskID: task.id)
+                        await viewModel.deferTaskUntilNextWorkday(taskID: task.id)
                     }
                 },
                 onDelete: {
@@ -840,6 +842,8 @@ struct RoutinesListContent: View {
 private struct RoutineSwipeActionsModifier: ViewModifier {
     let isEnabled: Bool
     let canDelete: Bool
+    let deferTitle: String
+    let deferAccessibilityTitle: String
     let onDefer: () -> Void
     let onDelete: () -> Void
 
@@ -851,8 +855,9 @@ private struct RoutineSwipeActionsModifier: ViewModifier {
                     Button {
                         onDefer()
                     } label: {
-                        Label("推迟到明天", systemImage: "calendar.badge.clock")
+                        Label(deferTitle, systemImage: "calendar.badge.clock")
                     }
+                    .accessibilityLabel(deferAccessibilityTitle)
                     .tint(AppTheme.colors.sky)
 
                     if canDelete {

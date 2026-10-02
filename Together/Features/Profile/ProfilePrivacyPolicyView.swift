@@ -7,20 +7,22 @@ struct ProfilePrivacyPolicyView: View {
                 legalHeader
 
                 policySection(
-                    title: "一、我们收集的信息",
+                    title: "一、应用处理的信息",
                     content: """
                     1. 本机生成的用户 ID：用于个人资料展示和数据归属。
                     2. 昵称与头像：用于个人资料展示。
-                    3. 应用内创建的内容：任务、清单、项目、备注等，用于核心功能、同步与恢复。
+                    3. 应用内创建的内容：待办、子任务、定期任务、备注和任务履历，用于核心功能、同步与恢复。
 
-                    当前版本不集成第三方广告、行为分析或崩溃分析 SDK；必要技术日志仅用于服务运行与安全，不用于广告追踪。
+                    这些内容保存在本机和您的私人 iCloud 数据库中，开发者不提供浏览用户私人任务的服务器后台。当前版本不集成第三方广告、行为分析或崩溃分析 SDK，不进行广告追踪。
                     """
                 )
 
                 policySection(
                     title: "二、权限使用",
                     content: """
-                    Together 仅在您主动拍摄头像或导入纸质笔记时请求相机权限；仅在您主动选择头像图片或待识别图片时访问所选照片。
+                    一二仅在您主动拍摄头像或导入纸质笔记时请求相机权限；仅在您主动选择图片时访问所选照片。文字识别与草稿整理在设备上完成，确认草稿后才保存任务。
+
+                    通知和系统闹钟用于任务提醒；Face ID 或 Touch ID 用于应用锁定。应用不读取或保存面容、指纹模板。任务内容可能按您的设置显示在通知、小组件、锁定屏幕和实时活动中。
 
                     当前版本不提供语音输入功能，不请求麦克风或语音识别权限；也不使用定位、通讯录、短信或通话记录。
                     """
@@ -39,19 +41,23 @@ struct ProfilePrivacyPolicyView: View {
                     title: "四、数据共享",
                     content: """
                     您的数据默认仅属于您个人使用。除 Apple iCloud/CloudKit 为同步与恢复所必需的处理外，我们不会出售、出租或用于广告追踪。
+
+                    如果您主动通过邮件联系支持，开发者会收到您发送的邮箱地址、邮件内容和附件，并仅用于处理该请求。请不要发送密码、验证码或无关私人任务。
                     """
                 )
 
                 policySection(
                     title: "五、您的权利",
                     content: """
-                    您可以在应用内查看、修改个人资料或删除全部数据。iCloud/CloudKit 数据由您的 Apple ID 与 iCloud 设置管理，Apple 平台数据按 Apple 政策处理。
+                    您可以在应用内查看、修改个人资料，或通过个人设置中的“数据管理”删除全部数据。云端删除受网络与 iCloud 同步状态影响；仅卸载应用不等于删除 iCloud 数据。
+
+                    本政策适用于 2.0 个人待办版本。旧版第三方服务中的数据不会自动迁入 iCloud；旧版政策保留在线上文档中。
                     """
                 )
 
                 legalLinks
 
-                Text("更新日期：2026 年 7 月 11 日")
+                Text("更新日期：2026 年 9 月 18 日")
                     .font(AppTheme.typography.sized(13, weight: .medium))
                     .foregroundStyle(AppTheme.colors.textTertiary)
                     .padding(.top, AppTheme.spacing.sm)
@@ -68,7 +74,7 @@ struct ProfilePrivacyPolicyView: View {
 
     private var legalHeader: some View {
         VStack(alignment: .leading, spacing: AppTheme.spacing.xs) {
-            Text("Together 隐私政策")
+            Text("一二隐私政策")
                 .font(AppTheme.typography.textStyle(.title3, weight: .bold))
                 .foregroundStyle(AppTheme.colors.title)
 

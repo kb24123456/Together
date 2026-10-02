@@ -1,0 +1,16 @@
+This version is a personal task manager. Previous two-person collaboration, third-party account sign-in, and in-app purchase entry points have been removed. No separate app account or demo login is required. iCloud sync and restore use the device user's Apple Account and the private CloudKit database. No in-app purchases are included in this version's review.
+
+Suggested review flow:
+1. Launch the app and tap the plus button to create a task. Add notes, subtasks, a date, and optional time/reminder settings.
+2. Switch to the recurring-task view at the top to create a repeating task.
+3. Use the bottom-left import menu to take a photo, select an image, or paste text. Recognition and parsing produce an editable draft. Tasks are saved only after the user confirms it.
+4. Tap the small ball character at the top of the home screen to open personal settings, completed tasks, execution reviews, and data management.
+5. Add a Home Screen widget to view today's overview. Widgets are read-only and open the main task list. Follow an unfinished regular task to show its Live Activity when supported and allowed by the system.
+
+Camera, photo, notification, alarm, and biometric permissions are requested only for their corresponding optional features. Core local task management does not require those permissions or an app account. In-app content is primarily Simplified Chinese; English store metadata does not imply a complete English translation.
+
+Data from the previous third-party service is not automatically migrated to iCloud. The support page retains guidance for legacy users.
+
+Privacy Policy: https://kb24123456.github.io/together-app-legal/v2/privacy-policy/
+Terms of Use: https://kb24123456.github.io/together-app-legal/v2/terms-of-service/
+Support: https://kb24123456.github.io/together-app-legal/v2/support/

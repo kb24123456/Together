@@ -6,7 +6,7 @@ enum AppDeepLink: Equatable, Sendable {
     case task(UUID)
 
     init?(url: URL) {
-        guard url.scheme?.lowercased() == "together" else { return nil }
+        guard url.scheme?.lowercased() == TogetherBuildIdentity.urlScheme else { return nil }
         let host = url.host?.lowercased()
         let pathComponents = url.pathComponents.filter { $0 != "/" }
 
@@ -26,11 +26,11 @@ enum AppDeepLink: Equatable, Sendable {
     var url: URL {
         switch self {
         case .today:
-            return URL(string: "together://today")!
+            return TogetherBuildIdentity.deepLink("today")
         case .newTask:
-            return URL(string: "together://new-task")!
+            return TogetherBuildIdentity.deepLink("new-task")
         case .task(let id):
-            return URL(string: "together://task/\(id.uuidString)")!
+            return TogetherBuildIdentity.deepLink("task/\(id.uuidString)")
         }
     }
 }

@@ -25,7 +25,7 @@ struct ProfileFeedbackView: View {
                         .font(AppTheme.typography.sized(22, weight: .bold))
                         .foregroundStyle(AppTheme.colors.title)
 
-                    Text("你的反馈对我们非常重要，将帮助我们持续改进 Together")
+                    Text("你的反馈会帮助我们持续改进一二")
                         .font(AppTheme.typography.textStyle(.subheadline, weight: .medium))
                         .foregroundStyle(AppTheme.colors.body)
                         .multilineTextAlignment(.center)
@@ -77,11 +77,11 @@ struct ProfileFeedbackView: View {
     }
 
     private func sendFeedbackEmail() {
-        let subject = "Together 意见反馈"
+        let subject = "一二意见反馈"
         let body = "\n\n---\n\(deviceInfo)"
         let encodedSubject = subject.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         let encodedBody = body.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        if let url = URL(string: "mailto:feedback@onetwotogether.xyz?subject=\(encodedSubject)&body=\(encodedBody)") {
+        if let url = URL(string: "mailto:billy357831193+together@gmail.com?subject=\(encodedSubject)&body=\(encodedBody)") {
             openURL(url)
         }
     }
