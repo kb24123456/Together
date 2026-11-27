@@ -1,0 +1,37 @@
+.motion-board{padding-top:32px}
+.motion-board .boardhead{max-width:930px;margin-bottom:24px}
+.motion-layout{max-width:930px;margin:auto;display:flex;gap:76px;align-items:center}
+.motion-controls{flex:1;min-width:0;padding-bottom:28px}
+.motion-phase{font-size:25px;font-weight:600;letter-spacing:-.5px;line-height:1.4}
+.motion-controls p{font-size:15px;line-height:1.9;color:#74747b;margin:18px 0 28px}
+.play-controls,.demo-options{display:flex;gap:8px;flex-wrap:wrap}
+.play-controls button,.demo-options button{padding:11px 16px;border-radius:24px;background:#e7e7eb;font-size:14px;min-height:44px}
+.play-controls .primary-play{background:#252529;color:#fff;min-width:80px}
+.demo-options{margin-top:20px}
+.demo-options button{font-size:12px;padding:9px 12px;background:transparent;border:1px solid #dddde2}
+.demo-options button[aria-pressed=true]{border-color:#bd4141;color:#a53a3a;background:#bd414109}
+.scrub-label{display:block;color:#777780;font-size:12px;margin-top:26px}
+.scrub-label input{display:block;width:100%;accent-color:#bd4141;margin:10px 0;min-height:30px}
+.motion-controls p.preview-note{font-size:12px;color:#929299;margin-top:30px}
+.motion-calendar-area{position:relative;isolation:isolate}
+.motion-app .calendar-sheet{animation:none}
+.selection-layer{position:absolute;inset:0;pointer-events:none;z-index:-1}
+.selection-pill{position:absolute;height:34px;background:#bd4141;border-radius:17px;transition:left 100ms cubic-bezier(.2,.7,.2,1),width 100ms cubic-bezier(.2,.7,.2,1);animation:pill-in 100ms ease-out}
+.motion-app .native-grid>button{isolation:auto;transform:none}
+.motion-app .native-grid>button.picked::before{display:none}
+.motion-app .native-grid>button::after{content:"";position:absolute;left:calc(50% - 17px);top:5px;width:34px;height:34px;border-radius:50%;background:#000;opacity:0;transform:scale(1);transition:transform 140ms ease-out,opacity 100ms ease-out;pointer-events:none}
+.motion-app .native-grid>button.pressed-date::after{opacity:.07;transform:scale(.96)}
+.motion-app .native-grid>button>span{transition:color 70ms ease-out}
+.demo-touch{position:absolute;z-index:8;width:26px;height:26px;border-radius:50%;border:1.5px solid #20202480;background:#ffffff38;box-shadow:0 1px 4px #00000012;pointer-events:none;transform:translate(-50%,-50%) scale(1.2);opacity:.3;transition:opacity 140ms,transform 140ms}
+.demo-touch.touch-down{opacity:.85;transform:translate(-50%,-50%) scale(1)}
+.demo-touch.touch-up{opacity:0;transform:translate(-50%,-50%) scale(1.15)}
+.dark .selection-pill{background:#ff7979}
+.dark .demo-touch{border-color:#fff9;background:#fff2}
+.dark .motion-controls p,.dark .scrub-label{color:#a2a2aa}
+.dark .play-controls button{background:#35353a}
+.dark .play-controls .primary-play{background:#e7e7ed;color:#242428}
+.dark .demo-options button{border-color:#45454c}
+.dark .demo-options button[aria-pressed=true]{border-color:#ff7979;color:#ff7979}
+@keyframes pill-in{from{opacity:.6}to{opacity:1}}
+@media(max-width:800px){.motion-layout{flex-direction:column;gap:34px}.motion-controls{width:417px;max-width:100%;padding:0 12px}.motion-board .boardhead{max-width:417px}.motion-board{padding-bottom:36px}}
+@media(prefers-reduced-motion:reduce){.demo-touch{display:none}.selection-pill,.motion-app .native-grid>button::after{animation:none!important;transition:none!important}}

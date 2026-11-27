@@ -68,6 +68,7 @@ struct HomeRootContent: View {
                 && !isWeeklyReviewMenuPresented
                 && !appContext.homeViewModel.isOverdueSheetPresented
                 && !appContext.homeViewModel.isWeeklyCompletedSheetPresented
+                && appContext.homeViewModel.dateArrangementSession == nil
                 && !appContext.sessionStore.isAppLocked,
             isProcessing: directOCRViewModel?.flowState == .processing,
             hasOverdueTasks: displayedRootSurface != .routines
@@ -460,7 +461,7 @@ struct HomeRootContent: View {
                 Button("取消") {
                     appContext.homeViewModel.cancelBatchSelection()
                 }
-                .disabled(appContext.homeViewModel.isBatchSnoozing)
+                .disabled(appContext.homeViewModel.isBatchProcessing)
                 .accessibilityIdentifier("together.batch-snooze.cancel")
             }
         }
@@ -551,6 +552,24 @@ struct HomeRootContent: View {
             ToolbarSpacer(.flexible, placement: .bottomBar)
 
             ToolbarItem(placement: .bottomBar) {
+                Button(role: .destructive) {
+                    HomeInteractionFeedback.selection()
+                    Task {
+                        _ = await appContext.homeViewModel.deleteBatchSelectedItems(
+                            removalAnimation: reduceMotion ? .easeOut(duration: 0.12) : .smooth(duration: 0.20)
+                        )
+                    }
+                }
+                label: {
+                    if appContext.homeViewModel.isBatchDeleting { ProgressView().accessibilityLabel("正在删除") }
+                    else { Text("删除") }
+                }
+                .disabled(appContext.homeViewModel.batchSelectedCount == 0 || appContext.homeViewModel.isBatchProcessing)
+                .accessibilityLabel("删除已选 \(appContext.homeViewModel.batchSelectedCount) 项任务")
+                .accessibilityIdentifier("together.batch-delete.commit")
+            }
+
+            ToolbarItem(placement: .bottomBar) {
                 Button {
                     HomeInteractionFeedback.selection()
                     Task {
@@ -571,7 +590,7 @@ struct HomeRootContent: View {
                         Text("推迟到下个工作日")
                     }
                 }
-                .disabled(appContext.homeViewModel.batchSelectedCount == 0 || appContext.homeViewModel.isBatchSnoozing)
+                .disabled(appContext.homeViewModel.batchSelectedCount == 0 || appContext.homeViewModel.isBatchProcessing)
                 .accessibilityLabel("将已选 \(appContext.homeViewModel.batchSelectedCount) 项推迟到下个工作日")
                 .accessibilityIdentifier("together.batch-snooze.commit")
             }

@@ -1,0 +1,30 @@
+{
+  "errors": [],
+  "heights": [
+    {
+      "height": 568,
+      "scroll": 568
+    },
+    {
+      "height": 568,
+      "scroll": 568
+    },
+    {
+      "height": 568,
+      "scroll": 568
+    }
+  ],
+  "width": {
+    "viewport": 375,
+    "scroll": 375
+  },
+  "pointSelection": true,
+  "dragSelectRange": true,
+  "dragDeselectRange": true,
+  "connectedCapsules": true,
+  "weekBoundaryCaps": true,
+  "sparseDates": true,
+  "monthNavigation": true,
+  "createdTasks": 6,
+  "scope": "HTML preview only; different frequencies use separate batches; physical-device gestures and SwiftUI not tested"
+}

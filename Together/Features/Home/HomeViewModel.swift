@@ -75,6 +75,11 @@ struct HomeOverdueBatchRescheduleResult: Equatable, Sendable {
     }
 }
 
+struct HomeBatchDeleteResult: Equatable, Sendable {
+    let succeededIDs: Set<UUID>
+    let failedIDs: Set<UUID>
+}
+
 struct HomeBatchSnoozeResult: Equatable, Sendable {
     let succeededCount: Int
     let failedCount: Int
@@ -159,6 +164,7 @@ final class HomeViewModel {
     var selectedItemID: UUID?
     var detailDraft: TaskDraft?
     var taskCreationSession: HomeTaskCreationSession?
+    private(set) var dateArrangementSession: TaskDateArrangementSession?
     var detailDetent: PresentationDetent = .height(316)
     private var completingOccurrenceKeys: Set<HomeItemOccurrenceKey> = []
     private var animatingCompletionOccurrenceKeys: Set<HomeItemOccurrenceKey> = []
@@ -173,6 +179,8 @@ final class HomeViewModel {
     private(set) var batchSelectionAnchorDay: Date?
     private(set) var batchSelectedItemIDs: Set<UUID> = []
     private(set) var isBatchSnoozing = false
+    private(set) var isBatchDeleting = false
+    private(set) var isOverdueBatchSelecting = false
     private(set) var batchSnoozeCompletedCount = 0
     private(set) var batchSnoozeTotalCount = 0
     var isOverdueSheetPresented = false
@@ -272,6 +280,76 @@ final class HomeViewModel {
     func finalizeCommittedTaskCreation() {
         guard taskCreationSession?.phase == .committed else { return }
         taskCreationSession = nil
+    }
+
+    func canBeginDateArrangement(_ itemID: UUID) -> Bool {
+        guard dateArrangementSession == nil, taskCreationSession == nil, selectedItemID == nil,
+              !isBatchSelecting, !isBatchProcessing, !isPerformingSnooze,
+              let source = item(for: itemID), let actorID = currentUserID,
+              source.repeatRule == nil,
+              !source.isDraft, source.spaceID == sessionStore.currentSpace?.id
+        else { return false }
+        return SoloPermissionService.canEditTask(source, actorID: actorID)
+    }
+
+    func beginDateArrangement(from itemID: UUID) {
+        guard canBeginDateArrangement(itemID), let source = item(for: itemID) else { return }
+        dateArrangementSession = TaskDateArrangementSession(source: source)
+    }
+
+    var dateArrangementSelection: Set<DateComponents> {
+        dateArrangementSession?.dates ?? []
+    }
+
+    func updateDateArrangementSelection(_ components: Set<DateComponents>) {
+        guard var session = dateArrangementSession, !session.isSaving, session.savedTaskIDs.isEmpty else { return }
+        guard components != session.dates else { return }
+        let dates = TaskDateArrangementSession.normalizedDates(components, calendar: calendar)
+        let previousDates = TaskDateArrangementSession.normalizedDates(session.dates, calendar: calendar)
+        session.dates = components
+        if dates != previousDates { session.plannedTasks = [] }
+        session.errorMessage = nil
+        dateArrangementSession = session
+    }
+
+    func discardDateArrangement() {
+        guard dateArrangementSession?.isSaving != true else { return }
+        dateArrangementSession = nil
+    }
+
+    func commitDateArrangement() async -> Bool {
+        guard var session = dateArrangementSession, !session.isSaving,
+              let spaceID = sessionStore.currentSpace?.id, let actorID = currentUserID else { return false }
+        guard !TaskDateArrangementSession.normalizedDates(session.dates, calendar: calendar).isEmpty else {
+            session.errorMessage = "请选择至少一个日期。"
+            dateArrangementSession = session
+            return false
+        }
+        if session.plannedTasks.isEmpty { session.plannedTasks = session.makePlan(calendar: calendar) }
+        session.isSaving = true
+        session.errorMessage = nil
+        dateArrangementSession = session
+        do {
+            for task in session.plannedTasks where !session.savedTaskIDs.contains(task.id) {
+                let created = try await taskApplicationService.createTask(
+                    id: task.id, in: spaceID, actorID: actorID, draft: task.draft
+                )
+                replaceItem(created)
+                session.savedTaskIDs.insert(created.id)
+                dateArrangementSession = session
+            }
+            dateArrangementSession = nil
+            emitTaskMutation(spaceID: spaceID)
+            return true
+        } catch {
+            session.isSaving = false
+            session.errorMessage = session.savedTaskIDs.isEmpty
+                ? "安排失败，请重试。"
+                : "已安排\(session.savedTaskIDs.count)个日期，其余日期未保存。重试只会添加剩余任务。"
+            dateArrangementSession = session
+            if !session.savedTaskIDs.isEmpty { emitTaskMutation(spaceID: spaceID) }
+            return false
+        }
     }
 
     func saveDetailForMorph() async -> TaskMorphPersistenceResult {
@@ -378,10 +456,12 @@ final class HomeViewModel {
 
     var isBatchSelecting: Bool { batchSelectionAnchorDay != nil }
     var batchSelectedCount: Int { batchSelectedItemIDs.count }
+    var isBatchProcessing: Bool { isBatchSnoozing || isBatchDeleting }
 
     func canBeginBatchSelection(_ itemID: UUID) -> Bool {
         guard isBatchSelecting == false,
               isPerformingSnooze == false,
+              isBatchProcessing == false,
               let item = primaryIncompleteTimelineItems.first(where: { $0.id == itemID })
         else { return false }
         let targetDay = ChineseWorkdayCalendar.nextWorkday(after: .now, calendar: .current)
@@ -395,7 +475,20 @@ final class HomeViewModel {
         operationErrorMessage = nil
     }
 
+    func beginOverdueBatchSelection(from itemID: UUID) {
+        guard !isBatchSelecting, !isBatchProcessing, !isPerformingSnooze,
+              overdueSummaryEntries.contains(where: { $0.id == itemID }), canDeleteItem(itemID),
+              let item = item(for: itemID) else { return }
+        isOverdueBatchSelecting = true
+        batchSelectionAnchorDay = plannedDay(for: item)
+        batchSelectedItemIDs = [itemID]
+        operationErrorMessage = nil
+    }
+
     func canBatchSelect(_ itemID: UUID) -> Bool {
+        if isOverdueBatchSelecting {
+            return overdueSummaryEntries.contains(where: { $0.id == itemID }) && canDeleteItem(itemID)
+        }
         guard let anchorDay = batchSelectionAnchorDay,
               let item = primaryIncompleteTimelineItems.first(where: { $0.id == itemID })
         else { return false }
@@ -404,7 +497,7 @@ final class HomeViewModel {
     }
 
     func toggleBatchSelection(_ itemID: UUID) {
-        guard isBatchSnoozing == false, canBatchSelect(itemID) else { return }
+        guard isBatchProcessing == false, canBatchSelect(itemID) else { return }
         if batchSelectedItemIDs.contains(itemID) {
             batchSelectedItemIDs.remove(itemID)
         } else {
@@ -414,11 +507,13 @@ final class HomeViewModel {
 
     func cancelBatchSelection() {
         batchSelectionAnchorDay = nil
+        isOverdueBatchSelecting = false
         batchSelectedItemIDs.removeAll()
     }
 
     func snoozeSelectedItemsToNextWorkday() async -> HomeBatchSnoozeResult {
-        guard isBatchSnoozing == false,
+        guard isBatchProcessing == false,
+              isOverdueBatchSelecting == false,
               isPerformingSnooze == false,
               let anchorDay = batchSelectionAnchorDay,
               let spaceID = sessionStore.currentSpace?.id,
@@ -489,6 +584,46 @@ final class HomeViewModel {
             }
         }
         return HomeBatchSnoozeResult(succeededCount: savedItems.count, failedCount: failedIDs.count)
+    }
+
+    func deleteBatchSelectedItems(removalAnimation: Animation? = nil) async -> HomeBatchDeleteResult {
+        guard !isBatchProcessing, !isPerformingSnooze, isBatchSelecting,
+              let spaceID = sessionStore.currentSpace?.id,
+              let actorID = sessionStore.currentUser?.id else {
+            return HomeBatchDeleteResult(succeededIDs: [], failedIDs: [])
+        }
+        let selectedIDs = batchSelectedItemIDs
+        let candidates = items.filter { selectedIDs.contains($0.id) && canBatchSelect($0.id) && canDeleteItem($0.id) }
+        guard !candidates.isEmpty else { return HomeBatchDeleteResult(succeededIDs: [], failedIDs: []) }
+        isBatchDeleting = true
+        operationErrorMessage = nil
+        defer { isBatchDeleting = false }
+        var succeededIDs: Set<UUID> = []
+        var failedIDs: Set<UUID> = []
+        for item in candidates {
+            do {
+                try await taskApplicationService.deleteTask(in: spaceID, taskID: item.id, actorID: actorID)
+                succeededIDs.insert(item.id)
+            } catch {
+                failedIDs.insert(item.id)
+            }
+        }
+        let updatePresentation = {
+            self.items.removeAll { succeededIDs.contains($0.id) }
+            if let selectedID = self.selectedItemID, succeededIDs.contains(selectedID) { self.dismissItemDetail() }
+            if self.isBatchSelecting {
+                self.batchSelectedItemIDs = failedIDs
+                if failedIDs.isEmpty { self.cancelBatchSelection() }
+            }
+            if self.overdueEntryCount == 0 { self.isOverdueSheetPresented = false }
+        }
+        if let removalAnimation { withAnimation(removalAnimation, updatePresentation) }
+        else { updatePresentation() }
+        if !succeededIDs.isEmpty { emitTaskMutation(spaceID: spaceID) }
+        if !failedIDs.isEmpty {
+            operationErrorMessage = "已删除 \(succeededIDs.count) 项，\(failedIDs.count) 项失败，可重试。"
+        }
+        return HomeBatchDeleteResult(succeededIDs: succeededIDs, failedIDs: failedIDs)
     }
 
     private func plannedDay(for item: Item) -> Date {
@@ -574,7 +709,7 @@ final class HomeViewModel {
                 items = fetchedItems
             }
             insertedItemIDs = persistedInsertedIDs.union(nextInsertedIDs).union(arrivedIDs)
-            if isBatchSelecting, isBatchSnoozing == false {
+            if isBatchSelecting, isBatchProcessing == false {
                 batchSelectedItemIDs = Set(batchSelectedItemIDs.filter { canBatchSelect($0) })
                 if batchSelectedItemIDs.isEmpty { cancelBatchSelection() }
             }

@@ -1,0 +1,35 @@
+{
+  "errors": [],
+  "observations": [
+    {
+      "t": 0.8,
+      "count": 1,
+      "label": "press",
+      "width": 34
+    },
+    {
+      "t": 4.4,
+      "count": 5,
+      "label": "extend",
+      "width": 231.140625
+    },
+    {
+      "t": 5.9,
+      "count": 3,
+      "label": "reverse",
+      "width": 132.5625
+    },
+    {
+      "t": 8,
+      "count": 5,
+      "label": "release",
+      "width": 231.140625
+    }
+  ],
+  "crossWeek": true,
+  "manualReverse": true,
+  "narrowLayout": true,
+  "reducedMotion": true,
+  "frames": 130,
+  "scope": "HTML preview only; native haptics and physical-device interaction not tested"
+}

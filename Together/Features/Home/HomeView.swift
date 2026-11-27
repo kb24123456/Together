@@ -184,6 +184,30 @@ struct HomeView: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
+        .sheet(item: Binding(
+            get: { viewModel.dateArrangementSession },
+            set: { if $0 == nil { viewModel.discardDateArrangement() } }
+        )) { _ in
+            TaskDateArrangementSheet(
+                title: viewModel.dateArrangementSession?.source.title ?? "",
+                initialDate: viewModel.dateArrangementSession?.source.dueAt ?? .now,
+                dates: Binding(
+                    get: { viewModel.dateArrangementSelection },
+                    set: { viewModel.updateDateArrangementSelection($0) }
+                ),
+                isSaving: viewModel.dateArrangementSession?.isSaving == true,
+                hasSavedTasks: viewModel.dateArrangementSession?.savedTaskIDs.isEmpty == false,
+                errorMessage: viewModel.dateArrangementSession?.errorMessage,
+                onCancel: { viewModel.discardDateArrangement() },
+                onConfirm: {
+                    Task {
+                        if await viewModel.commitDateArrangement() {
+                            HomeInteractionFeedback.completion()
+                        } else { HomeInteractionFeedback.validation() }
+                    }
+                }
+            )
+        }
         .onAppear {
             isCompletedSectionVisible = true
         }
@@ -219,6 +243,7 @@ struct HomeView: View {
     private var isAmbientParticleMotionSuppressed: Bool {
         viewModel.isOverdueSheetPresented
             || viewModel.isWeeklyCompletedSheetPresented
+            || viewModel.dateArrangementSession != nil
             || isWeeklyReviewMenuPresented
     }
 
@@ -1020,6 +1045,14 @@ struct HomeView: View {
                 )
             )
             .contextMenu {
+                if viewModel.isBatchSelecting == false, viewModel.canBeginDateArrangement(entry.itemID) {
+                    Button {
+                        HomeInteractionFeedback.selection()
+                        viewModel.beginDateArrangement(from: entry.itemID)
+                    } label: {
+                        Label("安排到多个日期", systemImage: "calendar.badge.plus")
+                    }
+                }
                 if viewModel.isBatchSelecting == false, entry.isCompleted == false {
                     if viewModel.canBeginBatchSelection(entry.itemID) {
                         Button {
@@ -1736,7 +1769,7 @@ private struct HomeTimelineDateSectionHeaderContent: View {
             }
             .font(AppTheme.typography.hierarchy(.supporting, weight: .medium))
             .fontDesign(.rounded)
-            .foregroundStyle(AppTheme.colors.textTertiary)
+            .foregroundStyle(AppTheme.colors.title)
             .lineLimit(1)
         }
         .frame(minHeight: 28, alignment: .leading)
@@ -2718,7 +2751,9 @@ private struct HomeOverdueSummarySheet: View {
         }
         .onChange(of: entries) { _, newValue in
             guard isReschedulingAll == false else { return }
-            syncDisplayedEntries(with: newValue)
+            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .smooth(duration: 0.20)) {
+                syncDisplayedEntries(with: newValue)
+            }
             dismissIfFinished()
         }
         .onChange(of: viewModel.overdueEntryCount) { _, newValue in
@@ -2726,7 +2761,36 @@ private struct HomeOverdueSummarySheet: View {
             guard newValue == 0 else { return }
             dismissIfFinished()
         }
-        .presentationDetents([.medium])
+        .safeAreaInset(edge: .bottom) {
+            if viewModel.isOverdueBatchSelecting {
+                HStack {
+                    Text("已选 \(viewModel.batchSelectedCount) 项")
+                    Spacer()
+                    Button(role: .destructive) {
+                        HomeInteractionFeedback.selection()
+                        Task {
+                            _ = await viewModel.deleteBatchSelectedItems(
+                                removalAnimation: reduceMotion ? .easeOut(duration: 0.12) : .smooth(duration: 0.20)
+                            )
+                        }
+                    }
+                    label: {
+                        if viewModel.isBatchDeleting { ProgressView().accessibilityLabel("正在删除") }
+                        else { Text("删除") }
+                    }
+                    .disabled(viewModel.batchSelectedCount == 0 || viewModel.isBatchProcessing)
+                    .accessibilityLabel("删除已选 \(viewModel.batchSelectedCount) 项逾期任务")
+                }
+                .padding(.horizontal, AppTheme.spacing.xl)
+                .frame(minHeight: 44)
+                .background(.bar)
+            }
+        }
+        .onDisappear {
+            if viewModel.isOverdueBatchSelecting { viewModel.cancelBatchSelection() }
+        }
+        .interactiveDismissDisabled(viewModel.isBatchProcessing)
+        .presentationDetents([.medium, .large])
         .presentationDragIndicator(.hidden)
         .presentationContentInteraction(.scrolls)
         .presentationCornerRadius(nil)
@@ -2737,14 +2801,25 @@ private struct HomeOverdueSummarySheet: View {
             HStack(alignment: .top, spacing: AppTheme.spacing.md) {
                 headerSummary
                 Spacer(minLength: AppTheme.spacing.md)
-                rescheduleAllButton
+                headerAction
             }
 
             VStack(alignment: .leading, spacing: AppTheme.spacing.xxs) {
                 headerSummary
-                rescheduleAllButton
+                headerAction
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var headerAction: some View {
+        if viewModel.isOverdueBatchSelecting {
+            Button("取消") { viewModel.cancelBatchSelection() }
+                .frame(minHeight: 44)
+                .disabled(viewModel.isBatchProcessing)
+        } else {
+            rescheduleAllButton
         }
     }
 
@@ -2754,11 +2829,17 @@ private struct HomeOverdueSummarySheet: View {
                 .font(AppTheme.typography.sized(24, weight: .bold))
                 .foregroundStyle(AppTheme.colors.title)
 
+            if viewModel.isOverdueBatchSelecting, let error = viewModel.operationErrorMessage {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.colors.danger)
+            }
+
             Text("统一在这里处理所有已逾期任务")
                 .font(AppTheme.typography.sized(13, weight: .medium))
                 .foregroundStyle(AppTheme.colors.body.opacity(0.62))
 
-            Text(batchFailureCount > 0 ? "\(batchFailureCount) 项失败，可重试" : "共 \(displayedEntries.count) 项")
+            Text(viewModel.isOverdueBatchSelecting ? "已选 \(viewModel.batchSelectedCount) 项" : batchFailureCount > 0 ? "\(batchFailureCount) 项失败，可重试" : "共 \(displayedEntries.count) 项")
                 .font(AppTheme.typography.sized(12, weight: .semibold))
                 .foregroundStyle(batchFailureCount > 0 ? AppTheme.colors.warmText : AppTheme.colors.bodySecondary)
         }
@@ -2846,7 +2927,14 @@ private struct HomeOverdueSummarySheet: View {
                     isEditingNotes: false,
                     motion: .compact,
                     requestsInitialTitleFocus: false,
+                    isBatchSelecting: viewModel.isOverdueBatchSelecting,
+                    isBatchSelectable: viewModel.canBatchSelect(entry.id),
+                    isBatchSelected: viewModel.batchSelectedItemIDs.contains(entry.id),
                     onToggleCompletion: {
+                        if viewModel.isOverdueBatchSelecting {
+                            viewModel.toggleBatchSelection(entry.id)
+                            return
+                        }
                         HomeInteractionFeedback.completion()
                         Task {
                             await handleCompletion(for: entry.id)
@@ -2854,6 +2942,7 @@ private struct HomeOverdueSummarySheet: View {
                     },
                     onOpenDetail: {
                         HomeInteractionFeedback.selection()
+                        if viewModel.isOverdueBatchSelecting { viewModel.toggleBatchSelection(entry.id) }
                     },
                     onUpdateTitle: { _ in },
                     onUpdateNotes: { _ in },
@@ -2862,8 +2951,10 @@ private struct HomeOverdueSummarySheet: View {
                     onInlineFocus: { _ in }
                 )
 
-                overdueRescheduleButton(for: entry)
-                    .padding(.leading, HomeInlineTaskLayoutMetrics.actionSlotWidth + AppTheme.spacing.md)
+                if !viewModel.isOverdueBatchSelecting {
+                    overdueRescheduleButton(for: entry)
+                        .padding(.leading, HomeInlineTaskLayoutMetrics.actionSlotWidth + AppTheme.spacing.md)
+                }
             }
             .padding(.vertical, AppTheme.spacing.sm)
             .transition(
@@ -2871,7 +2962,18 @@ private struct HomeOverdueSummarySheet: View {
                     ? .opacity
                     : .opacity.combined(with: .move(edge: .top))
             )
-            .allowsHitTesting(isReschedulingAll == false)
+            .contextMenu {
+                if !viewModel.isBatchSelecting, !isReschedulingAll,
+                   animatingCompletionIDs.isEmpty, reschedulingIDs.isEmpty {
+                    Button {
+                        HomeInteractionFeedback.selection()
+                        viewModel.beginOverdueBatchSelection(from: entry.id)
+                    } label: {
+                        Label("批量选择", systemImage: "checkmark.circle")
+                    }
+                }
+            }
+            .allowsHitTesting(!isReschedulingAll && !viewModel.isBatchProcessing)
         }
     }
 

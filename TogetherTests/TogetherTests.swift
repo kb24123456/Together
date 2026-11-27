@@ -351,6 +351,92 @@ struct TogetherTests {
         #expect(viewModel.taskCreationSession == nil)
     }
 
+    @Test func dateArrangementPreservesSourceAndRetriesOnlyUnsavedCopies() async throws {
+        let store = SessionStore()
+        store.seedMock(currentUser: MockDataFactory.makeCurrentUser(), singleSpace: MockDataFactory.makeSingleSpace())
+        let source = makeHomeFilterItem(title: "喂药", completedAt: nil, status: .inProgress)
+        let service = CapturingTaskApplicationService()
+        service.tasksToReturn = [source]
+        service.capturesCreates = true
+        service.failCreateCall = 2
+        let model = HomeViewModel(sessionStore: store, taskApplicationService: service, itemRepository: MockItemRepository(items: [source]))
+        await model.reload()
+        model.beginDateArrangement(from: source.id)
+        model.updateDateArrangementSelection([
+            DateComponents(year: 2030, month: 6, day: 20),
+            DateComponents(year: 2030, month: 6, day: 21)
+        ])
+        #expect(await model.commitDateArrangement() == false)
+        let partial = try #require(model.dateArrangementSession)
+        #expect(partial.plannedTasks.count == 2)
+        #expect(partial.savedTaskIDs.count == 1)
+        #expect(partial.plannedTasks.allSatisfy { $0.id != source.id })
+        #expect(model.item(for: source.id) == source)
+        model.updateDateArrangementSelection([DateComponents(year: 2030, month: 6, day: 25)])
+        #expect(model.dateArrangementSession?.dates == partial.dates)
+        #expect(await model.commitDateArrangement())
+        #expect(service.createdTaskIDs == partial.plannedTasks.map(\.id))
+        #expect(Set(service.createdTaskIDs).count == 2)
+        #expect(model.dateArrangementSession == nil)
+        #expect(model.item(for: source.id) == source)
+    }
+
+    @Test func dateArrangementCancellationAndEmptySelectionDoNotCreate() async throws {
+        let store = SessionStore()
+        store.seedMock(currentUser: MockDataFactory.makeCurrentUser(), singleSpace: MockDataFactory.makeSingleSpace())
+        let source = makeHomeFilterItem(title: "喂药", completedAt: nil, status: .inProgress)
+        let service = CapturingTaskApplicationService()
+        service.tasksToReturn = [source]
+        service.capturesCreates = true
+        let model = HomeViewModel(sessionStore: store, taskApplicationService: service, itemRepository: MockItemRepository(items: [source]))
+        await model.reload()
+        model.beginDateArrangement(from: source.id)
+        #expect(await model.commitDateArrangement() == false)
+        #expect(service.createdTaskIDs.isEmpty)
+        let pickerSelection: Set<DateComponents> = [DateComponents(
+            calendar: .current, timeZone: .current, year: 2030, month: 6, day: 20
+        )]
+        model.updateDateArrangementSelection(pickerSelection)
+        #expect(model.dateArrangementSelection == pickerSelection)
+        model.discardDateArrangement()
+        #expect(service.createdTaskIDs.isEmpty)
+        #expect(model.dateArrangementSession == nil)
+        #expect(model.item(for: source.id) == source)
+
+        var completed = source
+        completed.status = .completed
+        completed.completedAt = .now
+        model.items = [completed]
+        #expect(model.canBeginDateArrangement(source.id))
+        model.beginDateArrangement(from: source.id)
+        #expect(model.dateArrangementSession?.source == completed)
+        model.discardDateArrangement()
+    }
+
+    @Test func cancellingPartialDateArrangementKeepsSuccessfulCopies() async throws {
+        let store = SessionStore()
+        store.seedMock(currentUser: MockDataFactory.makeCurrentUser(), singleSpace: MockDataFactory.makeSingleSpace())
+        let source = makeHomeFilterItem(title: "喂药", completedAt: nil, status: .inProgress)
+        let service = CapturingTaskApplicationService()
+        service.tasksToReturn = [source]
+        service.capturesCreates = true
+        service.failCreateCall = 2
+        let model = HomeViewModel(sessionStore: store, taskApplicationService: service, itemRepository: MockItemRepository(items: [source]))
+        await model.reload()
+        model.beginDateArrangement(from: source.id)
+        model.updateDateArrangementSelection([
+            DateComponents(year: 2030, month: 6, day: 20),
+            DateComponents(year: 2030, month: 6, day: 21)
+        ])
+        #expect(await model.commitDateArrangement() == false)
+        let savedID = try #require(service.createdTaskIDs.first)
+        model.discardDateArrangement()
+        #expect(model.item(for: savedID) != nil)
+        #expect(model.item(for: source.id) == source)
+        #expect(model.dateArrangementSession == nil)
+        #expect(service.deletedTaskIDs.isEmpty)
+    }
+
     @Test func taskCreationCarriesFollowIntentAndRequestsLiveActivityReconciliation() async throws {
         let sessionStore = SessionStore()
         sessionStore.seedMock(
@@ -2826,6 +2912,44 @@ struct TogetherTests {
         #expect(model.operationErrorMessage?.contains("可重试") == true)
     }
 
+    @Test func overdueBatchDeleteAcrossDatesKeepsFailuresForRetry() async throws {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        var first = makeHomeFilterItem(title: "旧逾期", completedAt: nil, status: .inProgress)
+        var second = makeHomeFilterItem(title: "另一日期", completedAt: nil, status: .inProgress)
+        var untouched = makeHomeFilterItem(title: "未选", completedAt: nil, status: .inProgress)
+        first.dueAt = try #require(calendar.date(byAdding: .day, value: -90, to: today))
+        second.dueAt = try #require(calendar.date(byAdding: .day, value: -60, to: today))
+        untouched.dueAt = today
+        let service = CapturingTaskApplicationService()
+        service.deleteFailureIDs = [second.id]
+        let sessionStore = SessionStore()
+        sessionStore.seedMock(currentUser: MockDataFactory.makeCurrentUser(), singleSpace: MockDataFactory.makeSingleSpace())
+        let model = HomeViewModel(sessionStore: sessionStore, taskApplicationService: service,
+                                  itemRepository: MockItemRepository(items: [first, second, untouched]))
+        await model.reload()
+        model.beginOverdueBatchSelection(from: first.id)
+        #expect(model.isOverdueBatchSelecting)
+        #expect(model.canBatchSelect(second.id))
+        #expect(!model.canBatchSelect(untouched.id))
+        model.toggleBatchSelection(second.id)
+        let result = await model.deleteBatchSelectedItems()
+        #expect(result.succeededIDs == Set([first.id]))
+        #expect(result.failedIDs == Set([second.id]))
+        #expect(model.item(for: first.id) == nil)
+        #expect(model.item(for: second.id) != nil)
+        #expect(model.item(for: untouched.id) != nil)
+        #expect(model.batchSelectedItemIDs == Set([second.id]))
+        #expect(model.operationErrorMessage?.contains("可重试") == true)
+        service.deleteFailureIDs = []
+        let retry = await model.deleteBatchSelectedItems()
+        #expect(retry.succeededIDs == Set([second.id]))
+        #expect(retry.failedIDs.isEmpty)
+        #expect(!model.isBatchSelecting)
+        #expect(!model.isBatchDeleting)
+        #expect(service.deletedTaskIDs == [first.id, second.id])
+    }
+
     @Test func overdueRescheduleToTodayMovesItemBackToPrimaryTimeline() async throws {
         let calendar = Calendar.current
         let todayStart = calendar.startOfDay(for: .now)
@@ -5149,6 +5273,8 @@ private final class CapturingNotificationService: NotificationServiceProtocol, @
 
 @MainActor
 private final class CapturingTaskApplicationService: TaskApplicationServiceProtocol, @unchecked Sendable {
+    var deletedTaskIDs: [UUID] = []
+    var deleteFailureIDs: Set<UUID> = []
     var capturedSnoozeOption: TaskSnoozeOption?
     var snoozeItemsToReturn: [UUID: Item] = [:]
     var snoozeFailureIDs: Set<UUID> = []
@@ -5163,6 +5289,8 @@ private final class CapturingTaskApplicationService: TaskApplicationServiceProto
     var capturesCreates = false
     var createdDrafts: [TaskDraft] = []
     var createdTaskIDs: [UUID] = []
+    var createCallCount = 0
+    var failCreateCall: Int?
 
     func tasks(in spaceID: UUID, scope: TaskScope) async throws -> [Item] {
         tasksToReturn
@@ -5180,6 +5308,8 @@ private final class CapturingTaskApplicationService: TaskApplicationServiceProto
     }
 
     func createTask(id: UUID, in spaceID: UUID, actorID: UUID, draft: TaskDraft) async throws -> Item {
+        createCallCount += 1
+        if createCallCount == failCreateCall { throw RepositoryError.invalidInput("injected create failure") }
         guard capturesCreates else {
             throw RepositoryError.notFound
         }
@@ -5319,5 +5449,8 @@ private final class CapturingTaskApplicationService: TaskApplicationServiceProto
         throw RepositoryError.notFound
     }
 
-    func deleteTask(in spaceID: UUID, taskID: UUID, actorID: UUID) async throws {}
+    func deleteTask(in spaceID: UUID, taskID: UUID, actorID: UUID) async throws {
+        if deleteFailureIDs.contains(taskID) { throw RepositoryError.invalidInput("delete failed") }
+        deletedTaskIDs.append(taskID)
+    }
 }

@@ -1,0 +1,4 @@
+{
+  "zh-Hans": "一二 2.0 (61) 正式发布候选。\n包含当前代码中的下个中国工作日推迟、同计划日期待办批量推迟，以及待办与跨日期逾期任务的批量删除。\n请验证：覆盖更新后已有任务保留；待办和定期任务创建、编辑与完成；长按批量选择、批量删除、成功/失败反馈及重复触发；拍照或文字导入先确认草稿；提醒、实时活动、小组件显示与回到 App；iCloud 同步与恢复；隐私和支持链接。\n本构建使用正式 Bundle ID 与 Production CloudKit。生产 schema 已部署并回读核验，请勿为了测试删除唯一设备上的真实数据。",
+  "en-US": "OneTwo 2.0 (61) release candidate.\nIncludes rescheduling to the next Chinese workday, batch rescheduling for tasks on the same planned date, and batch deletion of selected tasks, including overdue tasks on different dates.\nCheck data preservation after updating, task creation/editing/completion, batch selection, deletion, and retry feedback, photo/text import with draft confirmation, reminders, Live Activities, widgets, iCloud sync/restore, and privacy/support links.\nThis build uses the production app identity and Production CloudKit. Production schema has been deployed and verified by read-back. Do not delete the only copy of real data for testing."
+}

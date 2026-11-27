@@ -1,5 +1,7 @@
 # 一二 / OneTwo 2.0 发布记录
 
+> 当前候选已于 2026-10-03 更新为 **2.0（60）**，并关联 ASC 2.0 草稿；最新构建、验证和待办见 [10 月发布记录](../2026-10-03/README.md)。下文 build 58 的构建与登录检查为 9 月历史结果，网页会话目前已过期。
+
 本轮目标：通过 ASC CLI 更新完整商店资料，并上传当前新版候选。App ID `6763774768`，iOS version ID `25a0d05b-80ef-4a58-bbed-b210ddf5b3e0`，app info ID `3d2c6797-d0b4-47ae-bedd-b7f0e746340b`。线上仍为 1.0 (47)，2.0 为 PREPARE_FOR_SUBMISSION，保持 MANUAL 发布。
 
 ## 已完成
@@ -12,6 +14,8 @@
 - 主 App / Widget 为 2.0 (58)，显示名“一二”；App 内关于页、权限说明、隐私/条款摘要、反馈名称和联系邮箱与当前产品一致，法律链接替换 example.com。
 - 隐私清单移除旧版账号方案遗留的数据收集声明；主 App 与 Widget 补齐 App Group UserDefaults 原因 `1C8F.1`。证据和 ASC 标签边界见 [privacy-evidence.md](privacy-evidence.md)。
 
+- 2026-10-03 用户批准第四版宣传图后，通过 ASC CLI 上传中文 `zh-Hans`、英文 `en-US` 各 6 张。独立回读全部 `COMPLETE`，文件 MD5、尺寸与顺序匹配；已备份并移除 2.0 草稿旧 6 张截图，线上 1.0 截图未变。详情见 [screenshots.md](screenshots.md)。
+
 ## 构建和上传
 
 使用本机 Xcode 27.0 (27A266a)、macOS 27.0 (26A428)，与 Apple 2026-09-14 正式发布记录一致。主 App 和 Widget 分发证书、App Group / iCloud 能力、描述文件有效期已核对；原签名、Bundle ID、CloudKit 容器和数据身份保留。
@@ -22,11 +26,10 @@ Release archive 和 App Store Connect export 均成功，最终 IPA 为 `Togethe
 
 ## 尚未完成
 
-1. 新版宣传图待审核。已收到用户截图并通过物理 iPhone 镜像补拍小球表情、详情与保存回应，6 张中文首版已导出并完成尺寸/无 alpha 检查，入口和来源见 [screenshots.md](screenshots.md)。用户明确要求先审核再 ASC CLI 上传；当前未上传，英文版待中文方向确认，2.0 草稿仍是旧版中文 6 张图。
-2. App Privacy 仍待随发布切换：已备份线上 13 项旧版收集声明，`privacy-2.0.json` 和只读 plan 已准备（新增 DATA_NOT_COLLECTED，移除旧 13 项）。由于 1.0 仍在售，apply 也可能影响 published-state，未提前把新版隐私行为发布到旧版页面；上线前结合实际版本再 apply/publish/回读。
-3. 当前 CloudKit V4 production schema 尚未重新核验；`cktool get-teams` 返回未配置 management token。历史 7 月记录不能证明新增履历字段已在 production。不得盲目 import/reset schema。
-4. 同一上传候选的真机验收：旧版覆盖升级、任务/定期创建编辑完成、OCR 草稿确认、提醒/实时活动、Widget 最新渲染、iCloud 同步/恢复、隐私链接。未运行 Simulator、未安装设备、未删除或重装用户 App。
-5. 尚未提交审核或对公众发布；未调用外部测试邀请/通知接口，Apple 既有 autoNotifyEnabled 配置保持不变。旧内购记录未删除或改销售状态；通过 web review 确认两个订阅 submitWithNextAppStoreVersion=false、attachedCount=0。
+1. App Privacy 仍待随发布切换：已备份线上 13 项旧版收集声明，`privacy-2.0.json` 和只读 plan 已准备（新增 DATA_NOT_COLLECTED，移除旧 13 项）。由于 1.0 仍在售，apply 也可能影响 published-state，未提前把新版隐私行为发布到旧版页面；上线前结合实际版本再 apply/publish/回读。
+2. 当前 CloudKit V4 production schema 尚未重新核验；`cktool get-teams` 返回未配置 management token。历史 7 月记录不能证明新增履历字段已在 production。不得盲目 import/reset schema。
+3. 同一上传候选的真机验收：旧版覆盖升级、任务/定期创建编辑完成、OCR 草稿确认、提醒/实时活动、Widget 最新渲染、iCloud 同步/恢复、隐私链接。未运行 Simulator、未安装设备、未删除或重装用户 App。
+4. 尚未提交审核或对公众发布；未调用外部测试邀请/通知接口，Apple 既有 autoNotifyEnabled 配置保持不变。旧内购记录未删除或改销售状态；通过 web review 确认两个订阅 submitWithNextAppStoreVersion=false、attachedCount=0。
 
 ## 网页登录与协议
 

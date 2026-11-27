@@ -1,0 +1,152 @@
+{
+  "review_date": "2026-10-04",
+  "branch": "main",
+  "head": "0767a58d3849a6e491ec3567729c82b8ae1fce42",
+  "baseline": "working_tree_including_preexisting_changes",
+  "captures": [
+    {
+      "file": "screenshots/home-open.png",
+      "source": "/Users/papertiger/Desktop/一二-AppStore-宣传图/editor/public/screenshots/yier/home-open.png",
+      "sha256": "92968790c70c59f537c9d54d0762467a87c113059acabe389c8692d471a65409",
+      "width_px": 1206,
+      "height_px": 2622,
+      "version_status": "historical_device_capture_2026-09-18_19_not_current_build"
+    },
+    {
+      "file": "screenshots/detail.png",
+      "source": "/Users/papertiger/Desktop/一二-AppStore-宣传图/editor/public/screenshots/yier/detail.png",
+      "sha256": "d1383cc50a81f41e2403b2fa8db6157f3826f86c5ec45a159791146324829688",
+      "width_px": 1206,
+      "height_px": 2622,
+      "version_status": "historical_device_capture_2026-09-18_19_not_current_build"
+    },
+    {
+      "file": "screenshots/routines.png",
+      "source": "/Users/papertiger/Desktop/一二-AppStore-宣传图/editor/public/screenshots/yier/routines.png",
+      "sha256": "633cbf1250800dfe2491d8c44c9d3b09a38a8a52ff9abcfb2b74a71d016c8bc4",
+      "width_px": 1206,
+      "height_px": 2622,
+      "version_status": "historical_device_capture_2026-09-18_19_not_current_build"
+    },
+    {
+      "file": "screenshots/completed.png",
+      "source": "/Users/papertiger/Desktop/一二-AppStore-宣传图/editor/public/screenshots/yier/completed.png",
+      "sha256": "1707c69f633dea805a610b8d2afadadb5b1835296666d2048fe71c677f901076",
+      "width_px": 1206,
+      "height_px": 2622,
+      "version_status": "historical_device_capture_2026-09-18_19_not_current_build"
+    },
+    {
+      "file": "screenshots/confirmation.png",
+      "source": "/Users/papertiger/Desktop/一二-AppStore-宣传图/editor/public/screenshots/yier/confirmation.png",
+      "sha256": "72637b9e96f33717f6f101602cef7c700efdcc65ac5e6de1091fa69ca77832ae",
+      "width_px": 1206,
+      "height_px": 2622,
+      "version_status": "historical_device_capture_2026-09-18_19_not_current_build"
+    },
+    {
+      "file": "screenshots/follow-detail.png",
+      "source": "/Users/papertiger/Desktop/一二-AppStore-宣传图/editor/public/screenshots/yier/follow-detail.png",
+      "sha256": "e28b98981ca85f9285c38b67e8880acdb1b5ee04c57bcff8fd2aa91f527f69f5",
+      "width_px": 1206,
+      "height_px": 2622,
+      "version_status": "historical_device_capture_2026-09-18_19_not_current_build"
+    }
+  ],
+  "code_sha256": {
+    "DESIGN_GUIDELINES.md": "4d094051e2a6421e98b068bdaf54a44a21688a685fc4a416b7f8e29c0aa73d21",
+    "PRODUCT_SPEC.md": "865d7ba681275afd10cd090f6859530ca5ab696c01fba8b4a0a4f827e3ba36cc",
+    "Together/Core/DesignSystem/AppTheme.swift": "7f9a184b0d3593b1a13d26d1a0b8d65a4b98f7c1aed427f35416ec64c217e843",
+    "Together/Features/Home/HomeView.swift": "6a36607eaeb6986399bc20d9c7c8e4c1ffeebd0ef2ca69358eb52ddf245558c6",
+    "Together/Features/Routines/RoutinesListContent.swift": "40db63ed8ababeec7b984b4b1735999135da1fd2f68ec1c92c1ee3a482056f24",
+    "Together/Features/Shared/TaskDetailView.swift": "847a25ed2c20117a91077537f28b9476f34678604c495003d01f76233261f87a",
+    "Together/Features/Shared/TaskCreationView.swift": "d2d922ef3b1246ebba970678bb87b918507879794296c83b1179e6804febe59e",
+    "Together/Features/Shared/TaskEditorSharedComponents.swift": "b9185e62f96ab53cec3ce2a485bc86650498b22298bb08417e0b03a8f25df9ad",
+    "Together/Features/Profile/ProfileView.swift": "2a35fc3c068d3d9b5f40694a341a8e997da69549a965829337133994c8915c30",
+    "Together/Features/Profile/ProfileSettingsRow.swift": "191f391e09233dd4e571a3a2feeecba9f4516c8ca5cb2bfe67e9227e53d8ffe4",
+    "Together/Features/Profile/CompletedHistoryView.swift": "a53c4da147f704495ccb54af7b296cdfd2c4e1a2478170e3cb1f30f235ae7fbb",
+    "Together/Features/OCRImport/OCRImportView.swift": "2683ce1b66f8fc51077f9f5ed0c6c254a36a3dffa437f9da6f5cdb5b64891ce0",
+    "Together/Features/TaskLifecycle/ExecutionReviewView.swift": "6a6009efe47cd9befb0650e684406cc8beba2a86db5d3c46d4b32e2fdd429b88"
+  },
+  "contrast_method": "WCAG relative luminance; opacity mixed in sRGB; base background only; no runtime compositing capture",
+  "contrast": [
+    {
+      "label": "light_textTertiary_white",
+      "foreground_srgb": [
+        0.7,
+        0.7,
+        0.7
+      ],
+      "background_srgb": [
+        1,
+        1,
+        1
+      ],
+      "ratio": 2.1084827955159264
+    },
+    {
+      "label": "dark_textTertiary_base",
+      "foreground_srgb": [
+        0.46,
+        0.46,
+        0.48
+      ],
+      "background_srgb": [
+        0.11,
+        0.11,
+        0.12
+      ],
+      "ratio": 3.7249963964641792
+    },
+    {
+      "label": "light_body_alpha52_white",
+      "foreground_srgb": [
+        0.6568,
+        0.6672,
+        0.6776
+      ],
+      "background_srgb": [
+        1,
+        1,
+        1
+      ],
+      "ratio": 2.329311208228517
+    },
+    {
+      "label": "light_body_alpha48_white",
+      "foreground_srgb": [
+        0.6832,
+        0.6928000000000001,
+        0.7023999999999999
+      ],
+      "background_srgb": [
+        1,
+        1,
+        1
+      ],
+      "ratio": 2.160742239857401
+    },
+    {
+      "label": "light_body_white",
+      "foreground_srgb": [
+        0.34,
+        0.36,
+        0.38
+      ],
+      "background_srgb": [
+        1,
+        1,
+        1
+      ],
+      "ratio": 6.777379304503358
+    }
+  ],
+  "independent_review": {
+    "isolated_context": true,
+    "screenshot_only": true,
+    "historical_only": true,
+    "scored": false
+  },
+  "runtime_validation": false,
+  "app_code_modified_by_review": false
+}

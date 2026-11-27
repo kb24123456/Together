@@ -948,12 +948,14 @@ struct TaskCreationView: View {
     @MainActor
     private func save() async {
         guard isSaving == false else { return }
+        isSaving = true
         mascot.stopTyping()
         flushFocusedInput()
         await Task.yield()
 
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmedTitle.isEmpty == false else {
+            isSaving = false
             errorMessage = "请输入任务标题。"
             HomeInteractionFeedback.validation()
             focusedField = .title
@@ -962,7 +964,6 @@ struct TaskCreationView: View {
 
         title = trimmedTitle
         updateTitle(trimmedTitle)
-        isSaving = true
         errorMessage = nil
 
         let result: TaskCreationPersistenceResult = switch destination {

@@ -1,0 +1,16 @@
+{
+  "name": "onetwo-launch-film",
+  "private": true,
+  "version": "1.0.0",
+  "description": "25-second OneTwo product film, deterministic HTML-to-video rendering",
+  "scripts": {
+    "check": "node render.cjs --check",
+    "render": "node render.cjs",
+    "verify:playback": "node verify-playback.cjs"
+  },
+  "dependencies": {
+    "ffmpeg-static": "5.3.0",
+    "ffprobe-static": "3.1.0",
+    "playwright-core": "1.58.2"
+  }
+}

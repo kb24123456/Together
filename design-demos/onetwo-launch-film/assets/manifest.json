@@ -1,0 +1,78 @@
+[
+  {
+    "file": "home.png",
+    "source": "/Users/papertiger/Desktop/一二-AppStore-宣传图/editor/public/screenshots/yier/home.png",
+    "sha256": "4a30b4dbd81eeea4a703ab086f9dac70fb45c2e2d67028f204a305eed5e8b9ec",
+    "size": [
+      1206,
+      2622
+    ]
+  },
+  {
+    "file": "detail.png",
+    "source": "/Users/papertiger/Desktop/一二-AppStore-宣传图/editor/public/screenshots/yier/detail.png",
+    "sha256": "d1383cc50a81f41e2403b2fa8db6157f3826f86c5ec45a159791146324829688",
+    "size": [
+      1206,
+      2622
+    ]
+  },
+  {
+    "file": "routines.png",
+    "source": "/Users/papertiger/Desktop/一二-AppStore-宣传图/editor/public/screenshots/yier/routines.png",
+    "sha256": "633cbf1250800dfe2491d8c44c9d3b09a38a8a52ff9abcfb2b74a71d016c8bc4",
+    "size": [
+      1206,
+      2622
+    ]
+  },
+  {
+    "file": "app-icon.png",
+    "source": "/Users/papertiger/Desktop/Together/Together/Assets.xcassets/AppIcon.appiconset/1024.png",
+    "sha256": "b2e1335669e4b74aba32f30e2e020c48c9e7cd9963e39b35d40ec35d446174c6",
+    "size": [
+      1024,
+      1024
+    ]
+  },
+  {
+    "file": "task-reading.png",
+    "source": "/Users/papertiger/Desktop/一二-AppStore-宣传图/editor/public/screenshots/yier/home.png",
+    "crop": [
+      78,
+      500,
+      1130,
+      670
+    ]
+  },
+  {
+    "file": "task-sharing.png",
+    "source": "/Users/papertiger/Desktop/一二-AppStore-宣传图/editor/public/screenshots/yier/home.png",
+    "crop": [
+      78,
+      687,
+      1130,
+      857
+    ]
+  },
+  {
+    "file": "task-walking.png",
+    "source": "/Users/papertiger/Desktop/一二-AppStore-宣传图/editor/public/screenshots/yier/home.png",
+    "crop": [
+      78,
+      936,
+      1130,
+      1106
+    ]
+  },
+  {
+    "file": "subtasks.png",
+    "source": "/Users/papertiger/Desktop/一二-AppStore-宣传图/editor/public/screenshots/yier/detail.png",
+    "crop": [
+      80,
+      690,
+      1130,
+      1060
+    ]
+  }
+]

@@ -1,0 +1,31 @@
+{
+  "errors": [],
+  "sheetFit": {
+    "height": 586,
+    "scroll": 586
+  },
+  "widthFit": {
+    "viewport": 375,
+    "document": 375
+  },
+  "counts": [
+    2,
+    2,
+    2,
+    1,
+    1
+  ],
+  "createdTasks": 8,
+  "createdDays": 5,
+  "copyPrefills": true,
+  "reducedMotion": "none",
+  "screenshots": [
+    "overview.png",
+    "batch-detail.png",
+    "overview-dark.png",
+    "copy-entry.png",
+    "large-text.png",
+    "narrow.png"
+  ],
+  "scope": "HTML prototype; no SwiftUI or device validation"
+}

@@ -1,5 +1,27 @@
 # 2.0 真机截图清单
 
+## 当前已上传版 · 3D 第四版 · 2026-10-03
+
+用户明确认可银灰 iPhone 机身厚度、透视与柔和光影的样张方向。已制作中文/英文各六张，入口：`/Users/papertiger/Desktop/一二-AppStore-宣传图/第四版-3D待审核-2026-10-03/index.html`，同目录含两组总览、12 张 PNG、ZIP、manifest、截图来源和编辑源文件快照。用户认可整组大致方向后要求移除手机外独立小球，第四版仅删除这层装饰；真实 App 截图和锁屏卡片中的小球、简短功能标题保留；英文仅翻译宣传文案，屏幕仍为实际中文 UI。
+
+设备机身/光影为内置 imagegen 生成的空白屏幕位图；`DeviceMockup3D` 通过透视矩阵与屏幕轮廓遮罩贴入原始真机截图，UI 不由生成模型改写。7 个源截图/卡片已逐个验证 SHA-256 与原始文件相同。第 5 张使用关注详情原图，另将真实锁屏卡片作为另一示例局部放大，不是连续操作录像。代码与素材在外部 `一二-AppStore-宣传图/editor/`，未改 App 源码或品牌资源。
+
+验证：`pnpm exec tsc --noEmit` 通过；浏览器导出 12 张，中英文总览、屏幕边缘、画廊切换和图片加载检查通过；12 张均为 1320×2868、sRGB、RGB 三通道、无 alpha。记录了设备底图的实际分辨率与最终画布规格，未把生成提示词当作已达到的尺寸证据。第四版已重新导出中英文 12 张；与第三版像素对比的变化限于原外置小球范围（x=1025–1188、y=409–589，通道差值阈值 3），机身、文字和屏幕截图未重排。保留第三版历史文件。**用户已于 2026-10-03 批准第四版并明确要求上传，现已完成。**
+
+### ASC 上传与回读 · 2026-10-03
+
+- App `6763774768`、iOS 2.0 version `25a0d05b-80ef-4a58-bbed-b210ddf5b3e0`；仍为 `PREPARE_FOR_SUBMISSION` / `MANUAL`，未提审或发布。
+- `asc-5.3.4 screenshots validate`、`upload --dry-run` 均通过；按 `01`–`06` 顺序上传中文 `zh-Hans` 与英文 `en-US` 各 6 张。文件目录 `en` 明确映射现有 ASC `en-US` locale。`IPHONE_69` 由 CLI 映射至 API `APP_IPHONE_67`，素材保持 1320×2868。
+- 中文 set `4474ad40-fdce-4a06-8798-9b5b1cbc9fca`，英文 set `09dc0d92-a357-4494-b9a6-9a0e56fc09e2`。最终独立回读 12/12 `COMPLETE`；MD5、字节数、尺寸、语言与顺序全部匹配审核文件。
+- 新图全部完成后，移除 2.0 草稿中旧 `APP_IPHONE_65` 的 6 张截图及空 set；已预先下载备份。线上 1.0 中文截图前后 JSON 一致。
+- 原始证据和旧图备份在忽略目录 `build/app-store-2026-10-03/`，精简回执为 `screenshots-upload-receipt.json`；交付目录同步保存 `ASC上传回执.json`，manifest 状态改为 `UPLOADED_AND_VERIFIED`。
+
+## 第二版记录 · 2026-10-03
+
+用户不接受首版眯眼笑及抒情标题。第二版改用既有 idle 睁眼小球，首页采用此前真机睁眼帧 `01-home-alive-13.png`；六个标题为“待办清单、分步安排、操作反馈、定期任务、锁屏查看、完成记录”，副文案只保留功能说明。审核入口：`/Users/papertiger/Desktop/一二-AppStore-宣传图/第二版待审核-2026-10-03/index.html`，同目录包含总览、六张 1320×2868 RGB 无 alpha PNG、ZIP、manifest 和编辑配置。浏览器导出、TypeScript 与像素/通道检查通过；未改 App 源码或品牌资源，未重新拍摄，未上传 ASC。下文首版记录保留作为历史。
+
+## 首版记录
+
 截至 2026-09-19 凌晨，用户已提供桌面 `截图/` 素材，并明确授权通过 iPhone 镜像操控独立演示版补拍。已完成 6 张中文宣传图首版，**待用户审核，未上传 ASC**；英文版待中文视觉方向确认。ASC 2.0 中文草稿仍继承旧版 6 张图，不能用于此次提交。未启动 Simulator，未使用生成式画面冒充 App。
 
 审核入口：`/Users/papertiger/Desktop/一二-AppStore-宣传图/首版待审核/index.html`；原尺寸 PNG、ZIP、manifest 与真机精选在同目录。可编辑工程在相邻 `editor/`，基于 [ParthJadhav App Store Screenshots](https://github.com/ParthJadhav/app-store-screenshots) 的 MIT 模板；复用其设备框和导出器，采用本产品真实 PNG 小球与截图。X 公开帖索引中有推荐，但未直接核验原帖实时互动数据，不把点赞量作为已核实事实。

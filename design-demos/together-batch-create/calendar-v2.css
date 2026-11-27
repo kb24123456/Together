@@ -1,0 +1,39 @@
+.calendar-sheet{padding:24px 24px 16px;min-height:0;max-height:calc(100% - 60px);overflow:auto;scrollbar-width:none;border-radius:30px 30px 0 0}
+.native-calendar,.native-settings{flex-shrink:0}
+.native-month{display:flex;align-items:center;justify-content:space-between;height:44px;margin-bottom:22px}
+.native-month h2{font-size:28px;font-weight:650;margin:0;letter-spacing:-.6px}
+.native-month h2 span{font-size:15px;font-weight:500;color:var(--secondary);margin-left:5px;letter-spacing:0}
+.month-nav{display:flex;gap:2px;align-items:center}
+.month-nav>button{width:44px;height:44px;font-size:26px;display:grid;place-items:center}
+.month-nav>.today{width:72px;border-radius:24px;background:var(--fill);font-size:15px;font-weight:600}
+.native-week,.native-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.native-week{height:28px;align-items:center;text-align:center;margin-bottom:10px;font-size:14px;color:var(--secondary);font-weight:500}
+.native-grid{grid-auto-rows:44px;row-gap:4px}
+.native-grid>button{min-width:0;height:44px;display:grid;place-items:center;padding:0;position:relative;isolation:isolate}
+.native-grid>button>span{position:relative;z-index:1;display:grid;place-items:center;width:34px;height:34px;font-size:17px;border-radius:50%;font-variant-numeric:tabular-nums}
+.native-grid>button.picked::before{content:"";position:absolute;top:5px;bottom:5px;left:calc(50% - 17px);right:calc(50% - 17px);border-radius:17px;background:#bd4141;z-index:0}
+.native-grid>button.picked>span{color:#fff;background:transparent;font-weight:600}
+.native-grid>button.joined-left::before{left:0;border-top-left-radius:0;border-bottom-left-radius:0}
+.native-grid>button.joined-right::before{right:0;border-top-right-radius:0;border-bottom-right-radius:0}
+.native-grid>button.today-date:not(.picked)>span{outline:1px solid #c5c5ca;outline-offset:-1px}
+.multi-mode .native-grid{touch-action:none;user-select:none}
+.native-settings{margin-top:28px}
+.native-setting{display:flex;align-items:center;justify-content:space-between;min-height:52px;gap:8px}
+.native-setting+.native-setting{margin-top:8px}
+.native-setting>div{display:flex;align-items:center;gap:12px}
+.native-setting>div:first-child{font-size:16px}
+.native-setting svg{color:var(--secondary)}
+.native-setting input{max-width:100px;border:0;background:var(--fill);color:var(--text);border-radius:8px;padding:6px 8px;font-size:15px;font-weight:500;min-height:34px}
+.native-setting select{max-width:155px;min-height:44px;padding:0;border:0;background:transparent;color:var(--secondary);font-size:15px;appearance:none;text-align:right}
+.native-setting .time-values{gap:5px;max-width:248px;overflow:auto}
+.time-values input{max-width:88px;min-width:84px;font-size:14px;padding:6px 4px;min-height:44px}
+.inline-add-time{width:44px;height:44px;flex-shrink:0;display:grid;place-items:center}
+.dark .native-grid>button.picked::before{background:#ff7979}
+.dark .native-grid>button.picked>span{color:#251414}
+.large .native-month h2{font-size:30px}
+.large .native-setting>div:first-child{font-size:20px}
+.large .native-setting select{font-size:17px}
+.large .native-grid>button>span{font-size:21px}
+.large .time-values input{font-size:15px;min-width:89px}
+.large .native-settings{overflow-x:auto}
+.large .native-setting{min-width:320px}

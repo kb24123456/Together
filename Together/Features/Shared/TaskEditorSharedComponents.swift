@@ -778,19 +778,26 @@ private struct DateTimePickerReminderOption: Identifiable {
 struct DateTimePickerMonthCalendar: View {
     @Binding var selection: Date
     let selectionFeedback: () -> Void
+    let selectedDates: Binding<Set<Date>>?
 
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var displayedMonth: Date
     @State private var monthMovement: CGFloat = 1
+    @GestureState private var isSelectingRange = false
+    @State private var rangeSelection: CalendarDateSelectionRange?
+    @State private var lastRangeDate: Date?
+    @State private var lastRangeFeedback: TimeInterval = 0
 
     init(
         selection: Binding<Date>,
-        selectionFeedback: @escaping () -> Void
+        selectionFeedback: @escaping () -> Void,
+        selectedDates: Binding<Set<Date>>? = nil
     ) {
         _selection = selection
         self.selectionFeedback = selectionFeedback
+        self.selectedDates = selectedDates
         _displayedMonth = State(initialValue: Self.monthStart(for: selection.wrappedValue))
     }
 
@@ -818,12 +825,17 @@ struct DateTimePickerMonthCalendar: View {
             }
         }
         .onChange(of: selection) { _, newValue in
+            guard selectedDates == nil else { return }
             let nextMonth = Self.monthStart(for: newValue)
             guard Calendar.current.isDate(nextMonth, equalTo: displayedMonth, toGranularity: .month) == false else {
                 return
             }
             displayedMonth = nextMonth
         }
+        .onChange(of: isSelectingRange) { _, selecting in
+            if !selecting { endRangeSelection() }
+        }
+        .onDisappear { endRangeSelection() }
     }
 
     private var calendarHeader: some View {
@@ -880,7 +892,11 @@ struct DateTimePickerMonthCalendar: View {
             let today = Calendar.current.startOfDay(for: .now)
             selectionFeedback()
             navigate(to: today, direction: today >= displayedMonth ? 1 : -1)
-            selection = today
+            if let selectedDates {
+                var dates = selectedDates.wrappedValue
+                dates.insert(today)
+                selectedDates.wrappedValue = dates
+            } else { selection = today }
         } label: {
             if showsLabel {
                 Text("Today")
@@ -903,7 +919,30 @@ struct DateTimePickerMonthCalendar: View {
         .accessibilityLabel("今天")
     }
 
+    @ViewBuilder
     private var monthGrid: some View {
+        if let selectedDates {
+            GeometryReader { geometry in
+                let grid = monthDates
+                ZStack(alignment: .topLeading) {
+                    selectionCapsules(width: geometry.size.width, dates: selectedDates.wrappedValue)
+                        .allowsHitTesting(false)
+                    dayGrid
+                }
+                .contentShape(CalendarSelectableDaysShape(
+                    indices: grid.indices.filter { Calendar.current.isDate(grid[$0], equalTo: displayedMonth, toGranularity: .month) }
+                ))
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 6, coordinateSpace: .local)
+                        .updating($isSelectingRange) { _, selecting, _ in selecting = true }
+                        .onChanged { value in updateRangeSelection(value, width: geometry.size.width, grid: grid) }
+                        .onEnded { _ in endRangeSelection() }
+                )
+            }
+        } else { dayGrid }
+    }
+
+    private var dayGrid: some View {
         LazyVGrid(
             columns: columns,
             spacing: DateTimePickerSheetMetrics.dayRowSpacing
@@ -918,6 +957,54 @@ struct DateTimePickerMonthCalendar: View {
                 }
             }
         }
+    }
+
+    private func selectionCapsules(width: CGFloat, dates: Set<Date>) -> some View {
+        let diameter: CGFloat = dynamicTypeSize.isAccessibilitySize ? 44 : 34
+        let columnWidth = width / 7
+        return ZStack(alignment: .topLeading) {
+            ForEach(CalendarDateSelectionSegment.segments(grid: monthDates, selected: dates, month: displayedMonth)) { segment in
+                Capsule(style: .continuous)
+                    .fill(AppTheme.colors.selectionFill)
+                    .frame(width: CGFloat(segment.lastColumn - segment.firstColumn) * columnWidth + diameter, height: diameter)
+                    .offset(
+                        x: CGFloat(segment.firstColumn) * columnWidth + (columnWidth - diameter) / 2,
+                        y: CGFloat(segment.row) * (DateTimePickerSheetMetrics.dayCellHeight + DateTimePickerSheetMetrics.dayRowSpacing)
+                            + (DateTimePickerSheetMetrics.dayCellHeight - diameter) / 2
+                    )
+            }
+        }
+        .frame(width: width, height: DateTimePickerSheetMetrics.monthGridHeight, alignment: .topLeading)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: dates)
+        .accessibilityHidden(true)
+    }
+
+    private func updateRangeSelection(_ value: DragGesture.Value, width: CGFloat, grid: [Date]) {
+        guard let selectedDates else { return }
+        let hit: (CGPoint) -> Date? = { point in
+            CalendarDateSelectionGrid.date(
+                at: point, width: width, cellHeight: DateTimePickerSheetMetrics.dayCellHeight,
+                rowSpacing: DateTimePickerSheetMetrics.dayRowSpacing, grid: grid, month: displayedMonth
+            )
+        }
+        if rangeSelection == nil {
+            guard let anchor = hit(value.startLocation) else { return }
+            rangeSelection = CalendarDateSelectionRange(anchor: anchor, selected: selectedDates.wrappedValue)
+        }
+        guard let rangeSelection, let date = hit(value.location), date != lastRangeDate else { return }
+        lastRangeDate = date
+        let next = rangeSelection.selection(through: date)
+        if next != selectedDates.wrappedValue { selectedDates.wrappedValue = next }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastRangeFeedback >= 0.07 {
+            lastRangeFeedback = now
+            selectionFeedback()
+        }
+    }
+
+    private func endRangeSelection() {
+        rangeSelection = nil
+        lastRangeDate = nil
     }
 
     private var columns: [GridItem] {
@@ -972,21 +1059,26 @@ struct DateTimePickerMonthCalendar: View {
     }
 
     private func dayButton(for date: Date) -> some View {
-        let isSelected = Calendar.current.isDate(date, inSameDayAs: selection)
+        let day = Calendar.current.startOfDay(for: date)
+        let isSelected = selectedDates?.wrappedValue.contains(day) ?? Calendar.current.isDate(date, inSameDayAs: selection)
         let isToday = Calendar.current.isDateInToday(date)
         let visualCircleSize: CGFloat = dynamicTypeSize.isAccessibilitySize ? 44 : 34
 
         return Button {
             selectionFeedback()
-            selection = Calendar.current.startOfDay(for: date)
+            if let selectedDates {
+                var dates = selectedDates.wrappedValue
+                if dates.contains(day) { dates.remove(day) } else { dates.insert(day) }
+                selectedDates.wrappedValue = dates
+            } else { selection = day }
         } label: {
             ZStack {
-                if isSelected {
+                if isSelected && selectedDates == nil {
                     Circle()
                         .fill(AppTheme.colors.selectionFill)
                         .frame(width: visualCircleSize, height: visualCircleSize)
                         .transition(.scale(scale: 0.92).combined(with: .opacity))
-                } else if isToday {
+                } else if isToday && !isSelected {
                     Circle()
                         .stroke(
                             AppTheme.colors.body.opacity(differentiateWithoutColor ? 0.34 : 0.16),
@@ -1008,9 +1100,10 @@ struct DateTimePickerMonthCalendar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isSelected)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: selectedDates == nil && isSelected)
         .accessibilityLabel(dayAccessibilityLabel(date, isToday: isToday))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityHint(selectedDates == nil ? "" : isSelected ? "轻点取消这个日期" : "轻点选择这个日期")
     }
 
     private func dayAccessibilityLabel(_ date: Date, isToday: Bool) -> String {
@@ -1025,6 +1118,7 @@ struct DateTimePickerMonthCalendar: View {
     }
 
     private func navigate(to date: Date, direction: CGFloat) {
+        endRangeSelection()
         monthMovement = direction == 0 ? 1 : direction
         let update = {
             displayedMonth = Self.monthStart(for: date)
@@ -1040,6 +1134,24 @@ struct DateTimePickerMonthCalendar: View {
         Calendar.current.date(
             from: Calendar.current.dateComponents([.year, .month], from: date)
         ) ?? date
+    }
+}
+
+private struct CalendarSelectableDaysShape: Shape {
+    let indices: [Int]
+
+    func path(in rect: CGRect) -> Path {
+        let columnWidth = rect.width / 7
+        let rowHeight = DateTimePickerSheetMetrics.dayCellHeight + DateTimePickerSheetMetrics.dayRowSpacing
+        var path = Path()
+        for index in indices {
+            path.addRect(CGRect(
+                x: rect.minX + CGFloat(index % 7) * columnWidth,
+                y: rect.minY + CGFloat(index / 7) * rowHeight,
+                width: columnWidth, height: DateTimePickerSheetMetrics.dayCellHeight
+            ))
+        }
+        return path
     }
 }
 

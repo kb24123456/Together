@@ -1,0 +1,36 @@
+{
+  "failures": [],
+  "assets": 11,
+  "sampledSeconds": [
+    0,
+    1.4,
+    2.8,
+    4.6,
+    7.1,
+    8.1,
+    9.8,
+    12.1,
+    13.6,
+    15.6,
+    18.6,
+    19.8,
+    20.8,
+    21.8,
+    22.5,
+    24.98
+  ],
+  "deterministicSeek": true,
+  "scaledPreview": {
+    "stage": {
+      "x": 0,
+      "y": 80,
+      "width": 960,
+      "height": 540,
+      "top": 80,
+      "right": 960,
+      "bottom": 620,
+      "left": 0
+    },
+    "ready": true
+  }
+}
