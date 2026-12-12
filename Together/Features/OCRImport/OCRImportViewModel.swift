@@ -7,13 +7,14 @@ enum OCRImportFlowState: Hashable {
     case camera
     case photos
     case pasteText
+    case pasteScreenshot
     case processing
     case review
     case failed
 
     var prefersLargeDetent: Bool {
         switch self {
-        case .sourcePicker, .pasteText:
+        case .sourcePicker, .pasteText, .pasteScreenshot:
             return false
         case .camera, .photos, .processing, .review, .failed:
             return true
@@ -24,7 +25,7 @@ enum OCRImportFlowState: Hashable {
         switch self {
         case .camera, .photos:
             return true
-        case .sourcePicker, .pasteText, .processing, .review, .failed:
+        case .sourcePicker, .pasteText, .pasteScreenshot, .processing, .review, .failed:
             return false
         }
     }
@@ -111,14 +112,20 @@ final class OCRReviewSession: Identifiable {
 @Observable
 final class OCRImportViewModel {
     private let recognizer: OCRTextRecognizing
+    private let screenshotExtractor: OCRScreenshotTaskExtracting
 
     var draft = OCRImportDraft(rawText: "", status: .idle)
     var flowState: OCRImportFlowState = .sourcePicker
     var sourceImage: UIImage?
     var errorMessage: String?
+    private(set) var screenshotModelIssue: OCRScreenshotModelIssue?
 
-    init(recognizer: OCRTextRecognizing = OCRTextRecognizer()) {
+    init(
+        recognizer: OCRTextRecognizing = OCRTextRecognizer(),
+        screenshotExtractor: OCRScreenshotTaskExtracting = OCRScreenshotTaskExtractor()
+    ) {
         self.recognizer = recognizer
+        self.screenshotExtractor = screenshotExtractor
     }
 
     var isRecognizing: Bool {
@@ -162,6 +169,16 @@ final class OCRImportViewModel {
         flowState = .pasteText
     }
 
+    func showPasteScreenshot() {
+        sourceImage = nil
+        errorMessage = nil
+        flowState = .pasteScreenshot
+    }
+
+    func reportUnreadableScreenshot() {
+        errorMessage = "无法读取截图，请重新拷贝后再粘贴。"
+    }
+
     func processText(_ rawText: String) {
         sourceImage = nil
         errorMessage = nil
@@ -182,17 +199,24 @@ final class OCRImportViewModel {
         await processImages([image])
     }
 
-    func processImages(_ images: [UIImage]) async {
+    func processImages(
+        _ images: [UIImage],
+        asScreenshots: Bool = false,
+        referenceDate: Date = .now,
+        calendar: Calendar = .current
+    ) async {
         guard images.isEmpty == false else { return }
         let firstImage = images[0]
         sourceImage = firstImage
         errorMessage = nil
+        screenshotModelIssue = nil
         flowState = .processing
         draft = OCRImportDraft(rawText: "", status: .recognizing)
 
         var recognizedTexts: [String] = []
         var lastError: Error?
         for image in images {
+            guard !Task.isCancelled else { return }
             do {
                 let rawText = try await recognizer.recognizeText(in: image)
                 recognizedTexts.append(rawText)
@@ -201,21 +225,41 @@ final class OCRImportViewModel {
             }
         }
 
+        guard !Task.isCancelled else { return }
         if recognizedTexts.isEmpty {
             errorMessage = lastError.map { ($0 as? LocalizedError)?.errorDescription ?? $0.localizedDescription }
                 ?? "没有识别到可导入的文字。"
             draft.status = .failed
-            flowState = .failed
+            flowState = asScreenshots ? .pasteScreenshot : .failed
             return
         }
 
         let combinedRawText = recognizedTexts.joined(separator: "\n")
-        let parsed = OCRImportDraftParser.parse(rawText: combinedRawText)
+        let parsed: OCRImportDraft
+        if asScreenshots {
+            do {
+                let candidates = try await screenshotExtractor.extract(from: combinedRawText)
+                guard !Task.isCancelled else { return }
+                let tasks = OCRScreenshotDraftParser.tasks(
+                    from: candidates, rawText: combinedRawText, referenceDate: referenceDate, calendar: calendar
+                )
+                parsed = OCRImportDraft(rawText: combinedRawText, status: .needsReview, taskDrafts: tasks)
+            } catch {
+                guard !Task.isCancelled else { return }
+                screenshotModelIssue = (error as? OCRScreenshotModelIssue) ?? .generationFailed
+                let tasks = recognizedTexts.flatMap { text in
+                    OCRScreenshotDraftParser.fallbackTasks(rawText: text, referenceDate: referenceDate, calendar: calendar)
+                }
+                parsed = OCRImportDraft(rawText: combinedRawText, status: .needsReview, taskDrafts: tasks)
+            }
+        } else {
+            parsed = OCRImportDraftParser.parse(rawText: combinedRawText)
+        }
         draft = parsed
-        if parsed.taskDrafts.isEmpty {
+        if parsed.taskDrafts.isEmpty && screenshotModelIssue == nil {
             errorMessage = "没有识别到可导入的待办。"
             draft.status = .failed
-            flowState = .failed
+            flowState = asScreenshots ? .pasteScreenshot : .failed
         } else {
             flowState = .review
         }
@@ -321,10 +365,12 @@ final class OCRImportViewModel {
         }
 
         draft.status = .applying
+        var insertedTaskIDs: Set<UUID> = []
+        var savedDraftIDs: Set<UUID> = []
         do {
-            var insertedTaskIDs: [UUID] = []
             for task in tasks {
                 let item = try await appContext.container.taskApplicationService.createTask(
+                    id: task.id,
                     in: spaceID,
                     actorID: actorID,
                     draft: TaskDraft(
@@ -342,19 +388,27 @@ final class OCRImportViewModel {
                         }
                     )
                 )
-                insertedTaskIDs.append(item.id)
+                insertedTaskIDs.insert(item.id)
+                savedDraftIDs.insert(task.id)
             }
 
             if insertedTaskIDs.isEmpty {
                 await appContext.homeViewModel.reload(reason: .userInserted)
             } else {
-                await appContext.homeViewModel.reload(insertedItemIDs: Set(insertedTaskIDs), reason: .userInserted)
+                await appContext.homeViewModel.reload(insertedItemIDs: insertedTaskIDs, reason: .userInserted)
             }
             await appContext.refreshTodayWidgetSnapshot()
             draft.status = .applied
             return true
         } catch {
-            errorMessage = error.localizedDescription
+            if !savedDraftIDs.isEmpty {
+                draft.taskDrafts.removeAll { savedDraftIDs.contains($0.id) }
+                await appContext.homeViewModel.reload(insertedItemIDs: insertedTaskIDs, reason: .userInserted)
+                await appContext.refreshTodayWidgetSnapshot()
+                errorMessage = "已导入 \(savedDraftIDs.count) 条。剩余任务可重试。\n\(error.localizedDescription)"
+            } else {
+                errorMessage = error.localizedDescription
+            }
             draft.status = .needsReview
             flowState = .review
             return false
@@ -366,6 +420,7 @@ final class OCRImportViewModel {
         flowState = .sourcePicker
         sourceImage = nil
         errorMessage = nil
+        screenshotModelIssue = nil
     }
 
     private func touchDraft() {

@@ -6,15 +6,18 @@ import AppIntents
 struct TogetherApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var notificationDelegate = AppNotificationDelegate()
-    @State private var appBootstrapper = AppBootstrapper()
+    @State private var appBootstrapper: AppBootstrapper
     @State private var pendingDeepLinkURL: URL?
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        let appBootstrapper = AppBootstrapper()
+        _appBootstrapper = State(initialValue: appBootstrapper)
         #if DEBUG
         DebugResetCoordinator.applyPendingNukeIfNeeded()
         #endif
         StartupTrace.mark("TogetherApp.init")
+        AppDependencyManager.shared.add(dependency: appBootstrapper)
         AppDependencyManager.shared.add(
             dependency: { @Sendable () async throws -> any TaskFollowIntentHandling in
                 try await TaskFollowIntentHandler.make()
@@ -30,12 +33,14 @@ struct TogetherApp: App {
                     if let appContext = appBootstrapper.appContext {
                         AppRootView()
                             .environment(appContext)
+                            .environment(\.isScreenshotEditorPresented, screenshotCaptureBinding.wrappedValue != nil)
                             .overlay {
                                 if appContext.sessionStore.isAppLocked {
                                     AppLockOverlay(
                                         biometricService: appContext.container.biometricAuthService,
                                         onUnlocked: {
                                             appContext.sessionStore.isAppLocked = false
+                                            Task { await appContext.importSharedScreenshots() }
                                         }
                                     )
                                     .transition(.opacity)
@@ -88,6 +93,21 @@ struct TogetherApp: App {
                     )
                 }
             }
+            .fullScreenCover(item: screenshotCaptureBinding) { capture in
+                if let appContext = appBootstrapper.appContext {
+                    ScreenshotCaptureView(capture: capture, saveScreenshot: appContext.saveCapturedScreenshot) {
+                        appBootstrapper.dismissScreenshotCapture(id: capture.id)
+                    }
+                    .presentationBackground(.clear)
+                    .preferredColorScheme(appContext.appearanceManager.resolvedColorScheme)
+                    .overlay {
+                        if scenePhase != .active || appContext.sessionStore.isAppLocked {
+                            Rectangle().fill(.background).ignoresSafeArea()
+                        }
+                    }
+                    .accessibilityHidden(scenePhase != .active || appContext.sessionStore.isAppLocked)
+                }
+            }
             .scrollEdgeEffectStyle(.soft, for: .all)
             .animation(.easeInOut(duration: 0.30), value: appBootstrapper.phase)
                 .task {
@@ -98,6 +118,7 @@ struct TogetherApp: App {
                     )
                     appDelegate.bootstrapper = appBootstrapper
                     await appBootstrapper.bootstrapIfNeeded()
+                    await TaskCreationFeedbackActivity.dismissOrphanedActivities()
                     StartupTrace.mark("TogetherApp.root.task.end")
                 }
                 .task(id: appBootstrapper.isReady) {
@@ -145,6 +166,19 @@ struct TogetherApp: App {
                         break
                     }
                 }
+        }
+    }
+
+    private var screenshotCaptureBinding: Binding<ScreenshotCapture?> {
+        Binding {
+            guard appBootstrapper.isReady,
+                  appBootstrapper.appContext?.sessionStore.isAppLocked == false else { return nil }
+            return appBootstrapper.screenshotCapture
+        } set: { capture in
+            if capture == nil, let id = appBootstrapper.screenshotCapture?.id,
+               appBootstrapper.appContext?.sessionStore.isAppLocked == false {
+                appBootstrapper.dismissScreenshotCapture(id: id)
+            }
         }
     }
 }

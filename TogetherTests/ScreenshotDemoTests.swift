@@ -17,7 +17,7 @@ struct ScreenshotDemoTests {
     }
 
     private func makeContainer() throws -> ModelContainer {
-        let schema = Schema(versionedSchema: TogetherSchemaV4.self)
+        let schema = Schema(versionedSchema: TogetherSchemaV5.self)
         return try ModelContainer(for: schema, configurations: ModelConfiguration(
             UUID().uuidString, schema: schema, isStoredInMemoryOnly: true,
             groupContainer: .none, cloudKitDatabase: .none

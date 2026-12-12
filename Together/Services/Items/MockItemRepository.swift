@@ -309,7 +309,7 @@ final class MockItemRepository: ItemRepositoryProtocol {
         return hydratedItem(item)
     }
 
-    func saveItem(_ item: Item) async throws -> Item {
+    func saveItem(_ item: Item, screenshot: ScreenshotImage?) async throws -> Item {
         var updatedItem = item
         updatedItem.updatedAt = MockDataFactory.now
         if let index = items.firstIndex(where: { $0.id == item.id }) {

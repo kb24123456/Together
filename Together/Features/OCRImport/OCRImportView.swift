@@ -25,6 +25,17 @@ struct OCRReviewSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if let issue = viewModel.screenshotModelIssue {
+                    let guidance = viewModel.draft.taskDrafts.isEmpty
+                        ? "未找到明确待办。可查看原文后手动添加。"
+                        : "已用本地规则筛选，请勾选并核对待办。"
+                    Text("\(issue.message)\(guidance)")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+
                 DisclosureGroup("识别原文", isExpanded: $showsRecognizedText) {
                     Text(viewModel.draft.rawText)
                         .font(AppTheme.typography.sized(14, weight: .regular))
@@ -109,6 +120,7 @@ struct OCRReviewSheet: View {
                 }
             }
             .listStyle(.plain)
+            .disabled(isApplying)
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("确认任务")
@@ -451,8 +463,11 @@ struct OCRTaskDraftEditor: View {
     }
 
     private var dateTitle: String {
-        guard let dueAt = task.dueAt else { return "日期" }
-        return dueAt.formatted(.dateTime.month().day())
+        guard let dueAt = task.dueAt else { return "默认今天" }
+        let calendar = Calendar.current
+        return calendar.isDate(dueAt, equalTo: .now, toGranularity: .year)
+            ? dueAt.formatted(.dateTime.month().day())
+            : dueAt.formatted(.dateTime.year().month().day())
     }
 
     private var timeTitle: String {

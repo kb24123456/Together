@@ -456,7 +456,7 @@ actor LocalItemRepository: ItemRepositoryProtocol {
         return try hydratedItem(from: record, context: context)
     }
 
-    func saveItem(_ item: Item) async throws -> Item {
+    func saveItem(_ item: Item, screenshot: ScreenshotImage?) async throws -> Item {
         let context = ModelContext(container)
 
         var savedItem = item
@@ -464,6 +464,8 @@ actor LocalItemRepository: ItemRepositoryProtocol {
 
         let subtaskChanges: SubtaskChangeSet
         if let record = try fetchRecord(itemID: item.id, context: context) {
+            // A receipt may survive a successful save if the app exits before acknowledging it.
+            if screenshot != nil { return record.domainModel() }
             let oldSchedule = TaskScheduleSnapshot(
                 dueAt: record.dueAt,
                 hasExplicitTime: record.hasExplicitTime
@@ -497,6 +499,9 @@ actor LocalItemRepository: ItemRepositoryProtocol {
             }
         } else {
             context.insert(PersistentItem(item: savedItem))
+            if let screenshot {
+                context.insert(PersistentTaskScreenshot(taskID: item.id, attachment: screenshot))
+            }
             subtaskChanges = try replaceSubtasks(for: savedItem, context: context)
             if savedItem.repeatRule == nil {
                 insertLifecycleEvent(
@@ -721,6 +726,10 @@ actor LocalItemRepository: ItemRepositoryProtocol {
             subtaskRecord.isLocallyDeleted = true
             subtaskRecord.updatedAt = .now
         }
+        let attachments = try context.fetch(FetchDescriptor<PersistentTaskScreenshot>(
+            predicate: #Predicate { $0.taskID == itemID }
+        ))
+        attachments.forEach { context.delete($0) }
         // 使用 tombstone 代替硬删，避免下次 pull 把已删记录 INSERT 复活
         let spaceID = record.spaceID
         record.isLocallyDeleted = true

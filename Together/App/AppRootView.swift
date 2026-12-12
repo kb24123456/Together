@@ -1,4 +1,5 @@
 import PhotosUI
+import SwiftData
 import SwiftUI
 
 private enum AppRootRoute: Hashable {
@@ -11,10 +12,24 @@ struct AppRootView: View {
     @Environment(AppContext.self) private var appContext
 
     var body: some View {
-        HomeRootContent()
-            .environment(appContext)
-            .environment(\.isMascotSurfaceUncovered, !appContext.sessionStore.isAppLocked)
-            .preferredColorScheme(appContext.appearanceManager.resolvedColorScheme)
+        @Bindable var context = appContext
+        Group {
+            if let store = appContext.container.modelContainer {
+                ScreenshotTimelineContext { HomeRootContent() }.modelContainer(store)
+            } else {
+                HomeRootContent()
+                    .modifier(ScreenshotBackgroundBlur())
+            }
+        }
+        .environment(appContext)
+        .environment(\.isMascotSurfaceUncovered, !appContext.sessionStore.isAppLocked)
+        .preferredColorScheme(appContext.appearanceManager.resolvedColorScheme)
+        .alert("截图待办尚未导入", isPresented: $context.screenshotImportNeedsRetry) {
+            Button("重试") { Task { await appContext.importSharedScreenshots() } }
+            Button("稍后", role: .cancel) {}
+        } message: {
+            Text("已保留截图，下次打开一二时也会再试。")
+        }
     }
 }
 
@@ -38,6 +53,7 @@ struct HomeRootContent: View {
     @State private var taskCreationDestination: TaskCreationDestination?
     @State private var pendingCreatedTaskReveal: TaskCreationDestination?
     @State private var activeTaskDetailPresentation: TaskDetailPresentation?
+    @State private var screenshotPeek: ScreenshotPeek?
     @State private var isWeeklyReviewMenuPresented = false
     @State private var weeklyReviewMenuSourceFrame: CGRect = .zero
     @AccessibilityFocusState private var weeklyReviewMenuFocus: HomeWeeklyReviewMenuFocus?
@@ -65,6 +81,7 @@ struct HomeRootContent: View {
         MascotContext(
             isVisible: isHomeSurfaceVisible
                 && scenePhase == .active
+                && screenshotPeek == nil
                 && !isWeeklyReviewMenuPresented
                 && !appContext.homeViewModel.isOverdueSheetPresented
                 && !appContext.homeViewModel.isWeeklyCompletedSheetPresented
@@ -88,6 +105,7 @@ struct HomeRootContent: View {
         ZStack {
             NavigationStack(path: $rootNavigationPath) {
                 rootSurfaceView(router: router)
+                    .modifier(ScreenshotPeekLayer(selection: $screenshotPeek))
                     .allowsHitTesting(activeTaskDetailPresentation == nil)
                     .toolbar {
                         if #available(iOS 26.0, *) {
@@ -96,7 +114,6 @@ struct HomeRootContent: View {
                         } else {
                             topToolbar(router: router)
                         }
-
                         bottomToolbar(router: router)
                     }
                     .toolbarBackground(.hidden, for: .navigationBar)
@@ -190,6 +207,9 @@ struct HomeRootContent: View {
         @Bindable var router = appContext.router
 
         presentedRootContent
+        .onChange(of: isHomeSurfaceVisible) { _, visible in
+            if !visible { screenshotPeek = nil }
+        }
         .onChange(of: router.isProfilePresented) { _, isPresented in
             guard isPresented else { return }
             guard rootNavigationPath.count == 0 else { return }
@@ -269,6 +289,7 @@ struct HomeRootContent: View {
             routinesViewModel: appContext.routinesViewModel,
             isRoutinesModePresented: displayedRootSurface == .routines,
             isRootSurfaceVisible: isHomeSurfaceVisible,
+            isScreenshotPeekPresented: screenshotPeek != nil,
             isWeeklyReviewMenuPresented: $isWeeklyReviewMenuPresented,
             weeklyReviewMenuSourceFrame: $weeklyReviewMenuSourceFrame,
             weeklyReviewMenuFocus: $weeklyReviewMenuFocus,
@@ -451,6 +472,10 @@ struct HomeRootContent: View {
 
     // MARK: - Navigation toolbars
 
+    private var homeControlVisibility: ScreenshotControlVisibility {
+        ScreenshotControlVisibility(peek: screenshotPeek)
+    }
+
     @ToolbarContentBuilder
     private func topToolbar(router: AppRouter) -> some ToolbarContent {
         let showsModePicker = appContext.sessionStore.activeMode == .single
@@ -463,6 +488,10 @@ struct HomeRootContent: View {
                 }
                 .disabled(appContext.homeViewModel.isBatchProcessing)
                 .accessibilityIdentifier("together.batch-snooze.cancel")
+            }
+        } else if displayedRootSurface == .today {
+            ToolbarItem(placement: .topBarLeading) {
+                ScreenshotPeekCloseButton(selection: $screenshotPeek)
             }
         }
 
@@ -518,6 +547,7 @@ struct HomeRootContent: View {
             .allowsHitTesting(!mascotSession.isShowingUpdateNotice)
             .disabled(mascotSession.isShowingUpdateNotice)
             .accessibilityHidden(mascotSession.isShowingUpdateNotice)
+            .modifier(homeControlVisibility)
         }
 
         ToolbarItem(placement: .topBarTrailing) {
@@ -537,6 +567,7 @@ struct HomeRootContent: View {
             .accessibilityLabel("打开个人页")
             .accessibilityHint("查看个人资料和设置")
             .accessibilityIdentifier("together.brand-mascot.profile")
+            .modifier(homeControlVisibility)
         }
     }
 
@@ -603,16 +634,21 @@ struct HomeRootContent: View {
                     Button(action: openDirectOCRPhotoPicker) {
                         Label("照片", systemImage: "photo.on.rectangle")
                     }
-                    Button(action: openDirectOCRTextPaste) {
+                    Button { openDirectOCRPaste(.pasteScreenshot) } label: {
+                        Label("粘贴截图", systemImage: "viewfinder")
+                    }
+                    Button { openDirectOCRPaste(.pasteText) } label: {
                         Label("粘贴文字", systemImage: "doc.on.clipboard")
                     }
                 } label: {
                     Label("OCR 导入", systemImage: "doc.text.viewfinder")
                         .labelStyle(.iconOnly)
                 }
+                .modifier(ScreenshotControlVisibility(peek: screenshotPeek, followsDrag: false))
                 .accessibilityIdentifier("together.bottom-toolbar.ocr")
-                .accessibilityHint("拍摄、选择照片或粘贴多行文字生成草稿")
+                .accessibilityHint("拍摄、选择照片或粘贴截图和文字生成草稿")
             }
+            .sharedBackgroundVisibility(screenshotPeek?.expanded == true ? .hidden : .automatic)
 
             ToolbarSpacer(.flexible, placement: .bottomBar)
 
@@ -623,14 +659,19 @@ struct HomeRootContent: View {
                 } label: {
                     Label("新建", systemImage: "plus")
                         .labelStyle(.iconOnly)
+                        .foregroundStyle(.white)
                 }
+                .buttonStyle(.borderedProminent)
+                .tint(.black)
                 .matchedTransitionSource(
                     id: TaskCreationTransitionSource.addButton,
                     in: taskCreationTransition
                 )
                 .accessibilityIdentifier("together.bottom-toolbar.add")
                 .accessibilityHint("在当前视图下新建一项")
+                .modifier(ScreenshotControlVisibility(peek: screenshotPeek, followsDrag: false))
             }
+            .sharedBackgroundVisibility(screenshotPeek?.expanded == true ? .hidden : .automatic)
         }
     }
 
@@ -907,10 +948,10 @@ struct HomeRootContent: View {
         isPresentingDirectOCRCamera = true
     }
 
-    private func openDirectOCRTextPaste() {
+    private func openDirectOCRPaste(_ source: OCRSourceKind) {
         HomeInteractionFeedback.selection()
         cancelDirectOCRProcessing()
-        activeOCRSourceSession = OCRSourceSheetSession(source: .pasteText)
+        activeOCRSourceSession = OCRSourceSheetSession(source: source)
     }
 
     private func handleDirectOCRCapture(_ image: UIImage) {

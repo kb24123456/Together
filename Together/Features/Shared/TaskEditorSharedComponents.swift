@@ -1579,7 +1579,7 @@ private struct InlineTimePickerPopover: View {
     }
 }
 
-private enum InlineTimePickerPopoverMetrics {
+enum InlineTimePickerPopoverMetrics {
     static let width: CGFloat = 276
     static let pickerWidth: CGFloat = 252
     static let pickerHeight: CGFloat = 152

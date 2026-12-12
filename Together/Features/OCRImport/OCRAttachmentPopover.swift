@@ -1,6 +1,7 @@
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 enum OCRMediaLayout {
     static func controlsBottomPadding(
@@ -15,6 +16,7 @@ enum OCRSourceKind: Hashable {
     case camera
     case photos
     case pasteText
+    case pasteScreenshot
 }
 
 @MainActor
@@ -37,6 +39,8 @@ final class OCRSourceSheetSession: Identifiable {
             viewModel.showPhotos()
         case .pasteText:
             viewModel.showPasteText()
+        case .pasteScreenshot:
+            viewModel.showPasteScreenshot()
         }
     }
 
@@ -88,7 +92,7 @@ struct OCRSourceSheet: View {
         .presentationDragIndicator(.visible)
         .presentationBackground(sourceBackground)
         .presentationContentInteraction(.scrolls)
-        .interactiveDismissDisabled(viewModel.isRecognizing)
+        .interactiveDismissDisabled(viewModel.isRecognizing && session.source != .pasteScreenshot)
         .photosPicker(
             isPresented: $isPresentingSystemPhotoPicker,
             selection: $photoPickerSelection,
@@ -118,7 +122,7 @@ struct OCRSourceSheet: View {
     }
 
     private var sourceBackground: Color {
-        session.source == .pasteText
+        session.source == .pasteText || session.source == .pasteScreenshot
             ? Color(uiColor: .systemBackground)
             : .black
     }
@@ -127,7 +131,7 @@ struct OCRSourceSheet: View {
         switch viewModel.flowState {
         case .photos:
             [.large]
-        case .sourcePicker, .camera, .pasteText, .processing, .review, .failed:
+        case .sourcePicker, .camera, .pasteText, .pasteScreenshot, .processing, .review, .failed:
             [.medium, .large]
         }
     }
@@ -145,14 +149,29 @@ struct OCRSourceSheet: View {
                         .foregroundStyle(.white)
                 }
         case .pasteText:
-            OCRTextPasteView(
+            OCRPasteView(
+                title: "粘贴多行文字",
+                instructions: "每一行会先转换为可编辑草稿，确认后才写入任务。",
+                accessibilityHint: "读取你主动粘贴的文字并生成任务草稿",
                 errorMessage: viewModel.errorMessage,
-                onPaste: { payloads in
+                onPaste: { (payloads: [String]) in
                     viewModel.processText(payloads.joined(separator: "\n"))
                 }
             )
+        case .pasteScreenshot:
+            OCRPasteView(
+                title: "粘贴截图",
+                instructions: "拷贝截图后点下方按钮，识别出的待办可在确认前编辑。",
+                accessibilityHint: "读取你主动粘贴的截图并生成任务草稿",
+                errorMessage: viewModel.errorMessage,
+                sourceImage: viewModel.sourceImage,
+                onPaste: pasteScreenshots
+            )
         case .processing, .review:
-            OCRAttachmentProcessingView(sourceImage: viewModel.sourceImage)
+            OCRAttachmentProcessingView(
+                sourceImage: viewModel.sourceImage,
+                isScreenshot: session.source == .pasteScreenshot
+            )
         case .failed:
             OCRAttachmentFailureView(
                 sourceImage: viewModel.sourceImage,
@@ -165,11 +184,20 @@ struct OCRSourceSheet: View {
         }
     }
 
+    private func pasteScreenshots(_ screenshots: [OCRScreenshotClipboardImage]) {
+        let images = screenshots.compactMap { UIImage(data: $0.data) }
+        guard !images.isEmpty else {
+            viewModel.reportUnreadableScreenshot()
+            return
+        }
+        process(images: images)
+    }
+
     private func process(images: [UIImage]) {
         guard images.isEmpty == false else { return }
         processingTask?.cancel()
         processingTask = Task {
-            await viewModel.processImages(images)
+            await viewModel.processImages(images, asScreenshots: session.source == .pasteScreenshot)
         }
     }
 
@@ -185,7 +213,7 @@ struct OCRSourceSheet: View {
             if isPresentingSystemPhotoPicker == false {
                 isPresentingSystemPhotoPicker = true
             }
-        case .pasteText:
+        case .pasteText, .pasteScreenshot:
             selectedDetent = .medium
             isPresentingSystemPhotoPicker = false
         case .review:
@@ -219,32 +247,54 @@ struct OCRSourceSheet: View {
     }
 }
 
-private struct OCRTextPasteView: View {
+private nonisolated struct OCRScreenshotClipboardImage: Transferable {
+    let data: Data
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .png) { Self(data: $0) }
+        DataRepresentation(importedContentType: .jpeg) { Self(data: $0) }
+        DataRepresentation(importedContentType: .image) { Self(data: $0) }
+    }
+}
+
+private struct OCRPasteView<Payload: Transferable>: View {
+    let title: String
+    let instructions: String
+    let accessibilityHint: String
     let errorMessage: String?
-    let onPaste: ([String]) -> Void
+    var sourceImage: UIImage?
+    let onPaste: ([Payload]) -> Void
 
     var body: some View {
         ScrollView {
             VStack(spacing: AppTheme.spacing.lg) {
-                Image(systemName: "doc.on.clipboard")
-                    .font(AppTheme.typography.sized(32, weight: .semibold))
-                    .foregroundStyle(AppTheme.colors.bodySecondary)
-                    .accessibilityHidden(true)
+                if let sourceImage {
+                    Image(uiImage: sourceImage)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxHeight: 100)
+                        .accessibilityLabel("上次粘贴的截图")
+                } else {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(AppTheme.typography.sized(32, weight: .semibold))
+                        .foregroundStyle(AppTheme.colors.bodySecondary)
+                        .accessibilityHidden(true)
+                }
 
                 VStack(spacing: AppTheme.spacing.sm) {
-                    Text("粘贴多行文字")
+                    Text(title)
                         .font(AppTheme.typography.textStyle(.title3, weight: .semibold))
                         .foregroundStyle(AppTheme.colors.title)
 
-                    Text("每一行会先转换为可编辑草稿，确认后才写入任务。")
+                    Text(instructions)
                         .font(AppTheme.typography.body)
                         .foregroundStyle(AppTheme.colors.bodySecondary)
                         .multilineTextAlignment(.center)
                 }
 
-                PasteButton(payloadType: String.self, onPaste: onPaste)
+                PasteButton(payloadType: Payload.self, onPaste: onPaste)
                     .controlSize(.large)
-                    .accessibilityHint("读取你主动粘贴的文字并生成任务草稿")
+                    .accessibilityHint(accessibilityHint)
 
                 if let errorMessage {
                     Text(errorMessage)
@@ -267,6 +317,7 @@ private struct OCRTextPasteView: View {
 
 private struct OCRAttachmentProcessingView: View {
     let sourceImage: UIImage?
+    let isScreenshot: Bool
 
     var body: some View {
         VStack(spacing: AppTheme.spacing.xl) {
@@ -278,9 +329,9 @@ private struct OCRAttachmentProcessingView: View {
                     .clipShape(.rect(cornerRadius: 24, style: .continuous))
             }
 
-            ProgressView("正在识别文字")
-                .tint(.white)
-                .foregroundStyle(.white)
+            ProgressView(isScreenshot ? "正在识别截图中的待办" : "正在识别文字")
+                .tint(isScreenshot ? Color.primary : .white)
+                .foregroundStyle(isScreenshot ? Color.primary : .white)
         }
         .padding(AppTheme.spacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

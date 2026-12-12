@@ -17,6 +17,7 @@ final class AppBootstrapper {
 
     private(set) var phase: Phase = .idle
     private(set) var appContext: AppContext?
+    private(set) var screenshotCapture: ScreenshotCapture?
     private var identityRestoreSlowTask: Task<Void, Never>?
     private var cloudImportObservationTask: Task<Void, Never>?
     private var didObserveSuccessfulInitialImport = false
@@ -41,11 +42,7 @@ final class AppBootstrapper {
 
         let appContext: AppContext
         do {
-            appContext = try AppContext.makeContext()
-            self.appContext = appContext
-            #if !TOGETHER_DEMO
-            startObservingCloudImports()
-            #endif
+            appContext = try prepareAppContext()
         } catch let failure as PersistenceStartupFailure {
             self.appContext = nil
             phase = .persistenceFailed(failure)
@@ -72,6 +69,45 @@ final class AppBootstrapper {
 
         apply(identityResolution)
         StartupTrace.mark("AppBootstrapper.bootstrap.phaseResolved=\(phase)")
+    }
+
+    func createTaskFromShortcut(title: String) async throws {
+        switch phase {
+        case .idle, .bootstrapping, .ready:
+            break
+        case .persistenceFailed:
+            throw QuickTaskCreationError.saveFailed
+        case .restoringIdentity, .requiresLocalStart, .identityFailed:
+            throw QuickTaskCreationError.identityUnavailable
+        }
+
+        let appContext: AppContext
+        do {
+            appContext = try prepareAppContext()
+        } catch {
+            throw QuickTaskCreationError.saveFailed
+        }
+        try await appContext.createTaskFromShortcut(title: title, canResolveLocalIdentity: phase != .ready)
+    }
+
+    func presentScreenshotCapture(_ capture: ScreenshotCapture) throws {
+        guard screenshotCapture == nil else { throw ScreenshotCaptureError.captureInProgress }
+        screenshotCapture = capture
+    }
+
+    func dismissScreenshotCapture(id: UUID) {
+        guard screenshotCapture?.id == id else { return }
+        screenshotCapture = nil
+    }
+
+    private func prepareAppContext() throws -> AppContext {
+        if let appContext { return appContext }
+        let context = try AppContext.makeContext()
+        appContext = context
+        #if !TOGETHER_DEMO
+        startObservingCloudImports()
+        #endif
+        return context
     }
 
     func startLocally() async {
@@ -134,6 +170,7 @@ final class AppBootstrapper {
 
                 guard let self else { return }
                 didObserveSuccessfulInitialImport = true
+                guard phase != .idle else { continue }
                 let isWaitingForIdentity: Bool
                 switch phase {
                 case .restoringIdentity, .requiresLocalStart:

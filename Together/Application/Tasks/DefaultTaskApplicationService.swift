@@ -87,7 +87,7 @@ actor DefaultTaskApplicationService: TaskApplicationServiceProtocol {
             followedAt: draft.shouldFollowOnCreation ? now : nil
         )
 
-        let saved = try await itemRepository.saveItem(item)
+        let saved = try await itemRepository.saveItem(item, screenshot: draft.screenshot)
         await syncCoordinator.recordLocalChange(
             SyncChange(
                 entityKind: .task,

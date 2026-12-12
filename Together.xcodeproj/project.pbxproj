@@ -7,6 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		5A120000000000000000000B /* TogetherShare.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 5A1200000000000000000001 /* TogetherShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		5A1200000000000000000030 /* Together/Services/OCR/OCRTextRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1200000000000000000040 /* Together/Services/OCR/OCRTextRecognizer.swift */; };
+		5A1200000000000000000031 /* Together/Services/OCR/OCRScreenshotTaskExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1200000000000000000041 /* Together/Services/OCR/OCRScreenshotTaskExtractor.swift */; };
+		5A1200000000000000000032 /* Together/Domain/Models/OCRImportDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1200000000000000000042 /* Together/Domain/Models/OCRImportDraft.swift */; };
+		5A1200000000000000000033 /* TaskFollowShared/TogetherBuildIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1200000000000000000043 /* TaskFollowShared/TogetherBuildIdentity.swift */; };
 		7B050400000000000000000B /* TogetherWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 7B0504000000000000000001 /* TogetherWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		C0DE00000000000000000011 /* TogetherCore in Frameworks */ = {isa = PBXBuildFile; productRef = C0DE00000000000000000013 /* TogetherCore */; };
 		C0DE09090000000000000001 /* RiveRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = C0DE09090000000000000003 /* RiveRuntime */; };
@@ -27,6 +32,13 @@
 			remoteGlobalIDString = 122A42C52F5DF61600BFFAD1;
 			remoteInfo = Together;
 		};
+		5A120000000000000000000C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 122A42BE2F5DF61600BFFAD1 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5A1200000000000000000006;
+			remoteInfo = TogetherShare;
+		};
 		7B050400000000000000000C /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 122A42BE2F5DF61600BFFAD1 /* Project object */;
@@ -44,6 +56,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				7B050400000000000000000B /* TogetherWidget.appex in Embed App Extensions */,
+				5A120000000000000000000B /* TogetherShare.appex in Embed App Extensions */,
 			);
 			name = "Embed App Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -54,6 +67,11 @@
 		122A42C62F5DF61600BFFAD1 /* Together.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Together.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		122A42D72F5DF61800BFFAD1 /* TogetherTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TogetherTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		122A42E12F5DF61800BFFAD1 /* TogetherUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TogetherUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		5A1200000000000000000001 /* TogetherShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TogetherShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		5A1200000000000000000040 /* Together/Services/OCR/OCRTextRecognizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Together/Services/OCR/OCRTextRecognizer.swift; sourceTree = SOURCE_ROOT; };
+		5A1200000000000000000041 /* Together/Services/OCR/OCRScreenshotTaskExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Together/Services/OCR/OCRScreenshotTaskExtractor.swift; sourceTree = SOURCE_ROOT; };
+		5A1200000000000000000042 /* Together/Domain/Models/OCRImportDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Together/Domain/Models/OCRImportDraft.swift; sourceTree = SOURCE_ROOT; };
+		5A1200000000000000000043 /* TaskFollowShared/TogetherBuildIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskFollowShared/TogetherBuildIdentity.swift; sourceTree = SOURCE_ROOT; };
 		7B0504000000000000000001 /* TogetherWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TogetherWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -64,6 +82,13 @@
 				Info.plist,
 			);
 			target = 122A42C52F5DF61600BFFAD1 /* Together */;
+		};
+		5A1200000000000000000002 /* Exceptions for "TogetherShare" folder in "TogetherShare" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 5A1200000000000000000006 /* TogetherShare */;
 		};
 		7B0504000000000000000002 /* Exceptions for "TogetherWidget" folder in "TogetherWidget" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
@@ -91,6 +116,19 @@
 		122A42E42F5DF61800BFFAD1 /* TogetherUITests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = TogetherUITests;
+			sourceTree = "<group>";
+		};
+		5A1200000000000000000003 /* TogetherShare */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				5A1200000000000000000002 /* Exceptions for "TogetherShare" folder in "TogetherShare" target */,
+			);
+			path = TogetherShare;
+			sourceTree = "<group>";
+		};
+		5A1200000000000000000020 /* ScreenshotShared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = ScreenshotShared;
 			sourceTree = "<group>";
 		};
 		7B0504000000000000000003 /* TogetherWidget */ = {
@@ -132,6 +170,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5A1200000000000000000004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		7B0504000000000000000004 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -147,10 +192,13 @@
 			children = (
 				122A42C82F5DF61600BFFAD1 /* Together */,
 				7B0504000000000000000003 /* TogetherWidget */,
+				5A1200000000000000000003 /* TogetherShare */,
 				F0110A000000000000000001 /* TaskFollowShared */,
+				5A1200000000000000000020 /* ScreenshotShared */,
 				122A42DA2F5DF61800BFFAD1 /* TogetherTests */,
 				122A42E42F5DF61800BFFAD1 /* TogetherUITests */,
 				122A42C72F5DF61600BFFAD1 /* Products */,
+				123959CB30CB2D6B004C56EB /* Recovered References */,
 			);
 			sourceTree = "<group>";
 		};
@@ -159,10 +207,22 @@
 			children = (
 				122A42C62F5DF61600BFFAD1 /* Together.app */,
 				7B0504000000000000000001 /* TogetherWidget.appex */,
+				5A1200000000000000000001 /* TogetherShare.appex */,
 				122A42D72F5DF61800BFFAD1 /* TogetherTests.xctest */,
 				122A42E12F5DF61800BFFAD1 /* TogetherUITests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		123959CB30CB2D6B004C56EB /* Recovered References */ = {
+			isa = PBXGroup;
+			children = (
+				5A1200000000000000000040 /* Together/Services/OCR/OCRTextRecognizer.swift */,
+				5A1200000000000000000041 /* Together/Services/OCR/OCRScreenshotTaskExtractor.swift */,
+				5A1200000000000000000042 /* Together/Domain/Models/OCRImportDraft.swift */,
+				5A1200000000000000000043 /* TaskFollowShared/TogetherBuildIdentity.swift */,
+			);
+			name = "Recovered References";
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -181,9 +241,11 @@
 			);
 			dependencies = (
 				7B050400000000000000000D /* PBXTargetDependency */,
+				5A120000000000000000000D /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				122A42C82F5DF61600BFFAD1 /* Together */,
+				5A1200000000000000000020 /* ScreenshotShared */,
 				F0110A000000000000000001 /* TaskFollowShared */,
 			);
 			name = Together;
@@ -240,6 +302,29 @@
 			productName = TogetherUITests;
 			productReference = 122A42E12F5DF61800BFFAD1 /* TogetherUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		5A1200000000000000000006 /* TogetherShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5A1200000000000000000009 /* Build configuration list for PBXNativeTarget "TogetherShare" */;
+			buildPhases = (
+				5A120000000000000000000E /* Sources */,
+				5A1200000000000000000004 /* Frameworks */,
+				5A1200000000000000000005 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				5A1200000000000000000003 /* TogetherShare */,
+				5A1200000000000000000020 /* ScreenshotShared */,
+			);
+			name = TogetherShare;
+			packageProductDependencies = (
+			);
+			productName = TogetherShare;
+			productReference = 5A1200000000000000000001 /* TogetherShare.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 		7B0504000000000000000006 /* TogetherWidget */ = {
 			isa = PBXNativeTarget;
@@ -311,6 +396,7 @@
 			targets = (
 				122A42C52F5DF61600BFFAD1 /* Together */,
 				7B0504000000000000000006 /* TogetherWidget */,
+				5A1200000000000000000006 /* TogetherShare */,
 				122A42D62F5DF61800BFFAD1 /* TogetherTests */,
 				122A42E02F5DF61800BFFAD1 /* TogetherUITests */,
 			);
@@ -333,6 +419,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		122A42DF2F5DF61800BFFAD1 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5A1200000000000000000005 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -370,6 +463,17 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5A120000000000000000000E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5A1200000000000000000030 /* Together/Services/OCR/OCRTextRecognizer.swift in Sources */,
+				5A1200000000000000000031 /* Together/Services/OCR/OCRScreenshotTaskExtractor.swift in Sources */,
+				5A1200000000000000000032 /* Together/Domain/Models/OCRImportDraft.swift in Sources */,
+				5A1200000000000000000033 /* TaskFollowShared/TogetherBuildIdentity.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		7B050400000000000000000E /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -390,6 +494,11 @@
 			target = 122A42C52F5DF61600BFFAD1 /* Together */;
 			targetProxy = 122A42E22F5DF61800BFFAD1 /* PBXContainerItemProxy */;
 		};
+		5A120000000000000000000D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 5A1200000000000000000006 /* TogetherShare */;
+			targetProxy = 5A120000000000000000000C /* PBXContainerItemProxy */;
+		};
 		7B050400000000000000000D /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 7B0504000000000000000006 /* TogetherWidget */;
@@ -405,7 +514,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Together/Together.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 61;
+				CURRENT_PROJECT_VERSION = 64;
 				DEVELOPMENT_TEAM = N2ZJ3W3FFD;
 				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_PREVIEWS = YES;
@@ -441,7 +550,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Together/Together.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 61;
+				CURRENT_PROJECT_VERSION = 64;
 				DEVELOPMENT_TEAM = N2ZJ3W3FFD;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -676,13 +785,105 @@
 			};
 			name = Release;
 		};
+		5A1200000000000000000007 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = TogetherShare/TogetherShare.entitlements;
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 64;
+				DEVELOPMENT_TEAM = N2ZJ3W3FFD;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = TogetherShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pigdog.Together.TogetherShare;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Yier Screenshot Share Development";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		5A1200000000000000000008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = TogetherShare/TogetherShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 64;
+				DEVELOPMENT_TEAM = N2ZJ3W3FFD;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = TogetherShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pigdog.Together.TogetherShare;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		5A1200000000000000000013 /* Demo */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Configurations/Demo/Demo.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 59;
+				DEVELOPMENT_TEAM = N2ZJ3W3FFD;
+				ENABLE_DEBUG_DYLIB = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = TogetherShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pigdog.Together.demo.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Demo;
+		};
 		7B0504000000000000000007 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = TogetherWidget/TogetherWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 61;
+				CURRENT_PROJECT_VERSION = 64;
 				DEVELOPMENT_TEAM = N2ZJ3W3FFD;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = TogetherWidget/Info.plist;
@@ -712,7 +913,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = TogetherWidget/TogetherWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 61;
+				CURRENT_PROJECT_VERSION = 64;
 				DEVELOPMENT_TEAM = N2ZJ3W3FFD;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = TogetherWidget/Info.plist;
@@ -944,6 +1145,16 @@
 				122A42F32F5DF61800BFFAD1 /* Debug */,
 				122A42F42F5DF61800BFFAD1 /* Release */,
 				DE2000000000000000000005 /* Demo */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5A1200000000000000000009 /* Build configuration list for PBXNativeTarget "TogetherShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5A1200000000000000000007 /* Debug */,
+				5A1200000000000000000008 /* Release */,
+				5A1200000000000000000013 /* Demo */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

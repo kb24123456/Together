@@ -6,6 +6,7 @@ enum TaskCreationPersistenceResult: Equatable, Sendable {
 }
 
 struct TaskDraft: Hashable, Sendable {
+    var screenshot: ScreenshotImage?
     var title: String
     var notes: String?
     var listID: UUID?
@@ -77,5 +78,19 @@ extension TaskDraft {
                 )
             }
         )
+    }
+}
+
+extension SharedScreenshot {
+    func taskDraft(calendar: Calendar = .current) -> TaskDraft {
+        let day = calendar.startOfDay(for: date)
+        let dueAt = fields.time.flatMap { time in
+            calendar.date(bySettingHour: calendar.component(.hour, from: time),
+                          minute: calendar.component(.minute, from: time), second: 0, of: day)
+        }
+        var draft = TaskDraft(title: fields.title, notes: fields.notes, dueAt: dueAt ?? day,
+                              hasExplicitTime: dueAt != nil)
+        draft.screenshot = attachment
+        return draft
     }
 }

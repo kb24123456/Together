@@ -105,7 +105,7 @@ struct PersistenceController {
     }
 
     private static func makeContainer(inMemory: Bool) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: TogetherSchemaV4.self)
+        let schema = Schema(versionedSchema: TogetherSchemaV5.self)
         let configuration: ModelConfiguration
 
         if inMemory {

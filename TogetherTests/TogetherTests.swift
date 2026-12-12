@@ -1266,6 +1266,109 @@ struct TogetherTests {
     }
 
     @MainActor
+    @Test func pastedScreenshotCreatesDatedDraftAndRequiresConfirmation() async throws {
+        let calendar = gregorianCalendar()
+        let saturday = try #require(calendar.date(from: DateComponents(year: 2026, month: 11, day: 28)))
+        let sunday = try #require(calendar.date(byAdding: .day, value: 1, to: saturday))
+        let image = try #require(makeTestImage())
+        let text = "周日记得送狗去洗澡"
+        let candidate = OCRScreenshotTaskCandidate(
+            title: "送狗洗澡", sourceText: text, dateText: "周日", timeText: nil, messageDateText: nil
+        )
+        let service = CapturingTaskApplicationService()
+        service.capturesCreates = true
+        let appContext = try makeOCRAppContext(taskApplicationService: service)
+        let viewModel = OCRImportViewModel(
+            recognizer: StubOCRTextRecognizer(result: .success(text)),
+            screenshotExtractor: StubOCRScreenshotTaskExtractor(tasks: [candidate])
+        )
+
+        viewModel.showPasteScreenshot()
+        #expect(viewModel.flowState == .pasteScreenshot)
+        await viewModel.processImages([image], asScreenshots: true, referenceDate: saturday, calendar: calendar)
+
+        #expect(viewModel.flowState == .review)
+        #expect(viewModel.draft.taskDrafts.first?.dueAt == sunday)
+        #expect(service.createdDrafts.isEmpty)
+        #expect(await viewModel.apply(to: appContext))
+        #expect(service.createdDrafts.map(\.title) == ["送狗洗澡"])
+        #expect(service.createdDrafts.first?.dueAt == sunday)
+        #expect(service.createdDrafts.first?.hasExplicitTime == false)
+    }
+
+    @MainActor
+    @Test func pastedScreenshotFallbackShowsOnlyUnselectedTasksAndTheReason() async throws {
+        let image = try #require(makeTestImage())
+        let text = "07:01\n美食求助\n周日记得送狗去洗澡\n嗯嗯"
+        let viewModel = OCRImportViewModel(
+            recognizer: StubOCRTextRecognizer(result: .success(text)),
+            screenshotExtractor: StubOCRScreenshotTaskExtractor(tasks: nil, issue: .deviceNotEligible)
+        )
+
+        await viewModel.processImages([image], asScreenshots: true)
+
+        #expect(viewModel.flowState == .review)
+        #expect(viewModel.screenshotModelIssue == .deviceNotEligible)
+        #expect(viewModel.draft.rawText == text)
+        #expect(viewModel.draft.taskDrafts.map(\.title) == ["送狗去洗澡"])
+        #expect(!viewModel.canApply)
+    }
+
+    @MainActor
+    @Test func pastedScreenshotFallbackWithNoCandidatesKeepsOriginalTextAndAllowsManualEntry() async throws {
+        let image = try #require(makeTestImage())
+        let text = "07:01\n美食求助\n嗯嗯"
+        let viewModel = OCRImportViewModel(
+            recognizer: StubOCRTextRecognizer(result: .success(text)),
+            screenshotExtractor: StubOCRScreenshotTaskExtractor(tasks: nil, issue: .modelNotReady)
+        )
+
+        await viewModel.processImages([image], asScreenshots: true)
+
+        #expect(viewModel.flowState == .review)
+        #expect(viewModel.screenshotModelIssue == .modelNotReady)
+        #expect(viewModel.draft.taskDrafts.isEmpty)
+        #expect(viewModel.draft.rawText == text)
+        #expect(!viewModel.canApply)
+        let id = viewModel.addTask()
+        var task = try #require(viewModel.draft.taskDrafts.first { $0.id == id })
+        task.title = "手动待办"
+        viewModel.updateTask(task)
+        #expect(viewModel.canApply)
+    }
+
+    @MainActor
+    @Test func pastedScreenshotWithNoActionReturnsToPasteWithFeedback() async throws {
+        let image = try #require(makeTestImage())
+        let viewModel = OCRImportViewModel(
+            recognizer: StubOCRTextRecognizer(result: .success("早上好")),
+            screenshotExtractor: StubOCRScreenshotTaskExtractor(tasks: [])
+        )
+
+        await viewModel.processImages([image], asScreenshots: true)
+
+        #expect(viewModel.flowState == .pasteScreenshot)
+        #expect(viewModel.errorMessage != nil)
+        #expect(viewModel.sourceImage === image)
+        #expect(!viewModel.canApply)
+    }
+
+    @MainActor
+    @Test func ocrImportRetryDoesNotRecreateAlreadySavedTasks() async throws {
+        let service = CapturingTaskApplicationService()
+        service.capturesCreates = true
+        service.failCreateCall = 2
+        let appContext = try makeOCRAppContext(taskApplicationService: service)
+        let viewModel = OCRImportViewModel()
+        viewModel.processText("买牛奶\n整理周报")
+
+        #expect(await viewModel.apply(to: appContext) == false)
+        #expect(viewModel.draft.taskDrafts.map(\.title) == ["整理周报"])
+        #expect(await viewModel.apply(to: appContext))
+        #expect(service.createdDrafts.map(\.title) == ["买牛奶", "整理周报"])
+    }
+
+    @MainActor
     @Test func ocrViewModelUsesSingleTaskFlowForRecognition() async throws {
         let image = try #require(makeTestImage())
         let viewModel = OCRImportViewModel(
@@ -4814,7 +4917,8 @@ private func makeTaskSubtaskModelContainer() -> ModelContainer {
         PersistentTaskSubtask.self,
         PersistentItemOccurrenceCompletion.self,
         PersistentPeriodicTask.self,
-        PersistentTaskLifecycleEvent.self
+        PersistentTaskLifecycleEvent.self,
+        PersistentTaskScreenshot.self
     ])
     let configuration = ModelConfiguration(
         "TogetherTests-\(UUID().uuidString)",
@@ -4997,6 +5101,16 @@ private final class DeletionTestReminderScheduler: ReminderSchedulerProtocol {
     func requestAlarmAuthorization() async throws -> RoutineAlarmAuthorizationStatus { .authorized }
     func periodicAlarmAuthorizationStatus() async -> RoutineAlarmAuthorizationStatus { .authorized }
     func requestPeriodicAlarmAuthorization() async throws -> RoutineAlarmAuthorizationStatus { .authorized }
+}
+
+private nonisolated struct StubOCRScreenshotTaskExtractor: OCRScreenshotTaskExtracting {
+    let tasks: [OCRScreenshotTaskCandidate]?
+    var issue: OCRScreenshotModelIssue = .generationFailed
+
+    func extract(from text: String) async throws -> [OCRScreenshotTaskCandidate] {
+        guard let tasks else { throw issue }
+        return tasks
+    }
 }
 
 private actor StubOCRTextRecognizer: OCRTextRecognizing {

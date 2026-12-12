@@ -75,7 +75,7 @@ protocol ItemRepositoryProtocol: Sendable {
     func isCompleted(itemID: UUID, on referenceDate: Date) async throws -> Bool
     func markCompleted(itemID: UUID, actorID: UUID, referenceDate: Date) async throws -> Item
     func markIncomplete(itemID: UUID, actorID: UUID, referenceDate: Date) async throws -> Item
-    func saveItem(_ item: Item) async throws -> Item
+    func saveItem(_ item: Item, screenshot: ScreenshotImage?) async throws -> Item
     func addSubtask(itemID: UUID, title: String, creatorID: UUID) async throws -> Item
     func toggleSubtask(itemID: UUID, subtaskID: UUID, actorID: UUID) async throws -> Item
     func updateSubtask(itemID: UUID, subtaskID: UUID, title: String, actorID: UUID) async throws -> Item
@@ -85,6 +85,10 @@ protocol ItemRepositoryProtocol: Sendable {
 }
 
 extension ItemRepositoryProtocol {
+    func saveItem(_ item: Item) async throws -> Item {
+        try await saveItem(item, screenshot: nil)
+    }
+
     func fetchItems(spaceID: UUID?) async throws -> [Item] {
         try await fetchActiveItems(spaceID: spaceID)
     }

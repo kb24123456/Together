@@ -49,9 +49,17 @@ enum TogetherSchemaV4: VersionedSchema {
     }
 }
 
+enum TogetherSchemaV5: VersionedSchema {
+    static let versionIdentifier = Schema.Version(5, 0, 0)
+
+    static var models: [any PersistentModel.Type] {
+        TogetherSchemaV4.models + [PersistentTaskScreenshot.self]
+    }
+}
+
 enum TogetherMigrationPlan: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
-        [TogetherSchemaV1.self, TogetherSchemaV2.self, TogetherSchemaV3.self, TogetherSchemaV4.self]
+        [TogetherSchemaV1.self, TogetherSchemaV2.self, TogetherSchemaV3.self, TogetherSchemaV4.self, TogetherSchemaV5.self]
     }
 
     static var stages: [MigrationStage] {
@@ -74,6 +82,7 @@ enum TogetherMigrationPlan: SchemaMigrationPlan {
                 fromVersion: TogetherSchemaV3.self,
                 toVersion: TogetherSchemaV4.self
             ),
+            MigrationStage.lightweight(fromVersion: TogetherSchemaV4.self, toVersion: TogetherSchemaV5.self),
         ]
     }
 }

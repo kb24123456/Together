@@ -34,6 +34,8 @@ final class AppContext {
     private(set) var startupRestorePresentationState: StartupRestorePresentationState = .idle
     private var hasCompletedPostLaunchWork = false
     private var isPerformingPostLaunchWork = false
+    private var importingScreenshots = false
+    var screenshotImportNeedsRetry = false
     private var hasEnteredBackgroundSinceLaunch = false
     private var hasSyncedReminderNotifications = false
     private var hasRestoredPersistedUserProfile = false
@@ -204,6 +206,7 @@ final class AppContext {
         defer { isPerformingPostLaunchWork = false }
         StartupTrace.mark("AppContext.postLaunch.begin")
         await restorePersistedUserProfileIfNeeded()
+        await importSharedScreenshots()
         StartupTrace.mark("AppContext.postLaunch.profileRestored")
         await routinesViewModel.loadIfNeeded()
         StartupTrace.mark("AppContext.postLaunch.routinesLoaded")
@@ -220,7 +223,52 @@ final class AppContext {
         }
     }
 
+    func importSharedScreenshots() async {
+        guard !importingScreenshots, !sessionStore.isAppLocked,
+              let user = sessionStore.currentUser, let space = sessionStore.currentSpace else { return }
+        importingScreenshots = true
+        defer { importingScreenshots = false }
+        do {
+            let urls = try SharedScreenshot.pending(in: SharedScreenshot.inbox())
+            var imported = false
+            var needsRetry = false
+            for url in urls {
+                do {
+                    let receipt = try await Task.detached { try SharedScreenshot.read(url) }.value
+                    guard !sessionStore.isAppLocked, sessionStore.currentSpace?.id == space.id else { break }
+                    let draft = receipt.taskDraft()
+                    _ = try await container.taskApplicationService.createTask(id: receipt.id, in: space.id, actorID: user.id, draft: draft)
+                    imported = true
+                    try FileManager.default.removeItem(at: url)
+                } catch {
+                    needsRetry = true
+                    appContextLogger.error("Shared screenshot import pending retry: \(error.localizedDescription, privacy: .private)")
+                }
+            }
+            screenshotImportNeedsRetry = needsRetry
+            if imported {
+                await homeViewModel.reload(reason: .sync)
+                await refreshTodayWidgetSnapshot()
+            }
+        } catch {
+            appContextLogger.error("Screenshot inbox unavailable: \(error.localizedDescription, privacy: .private)")
+        }
+    }
+
+    func saveCapturedScreenshot(_ screenshot: SharedScreenshot) async throws {
+        guard !sessionStore.isAppLocked else { throw QuickTaskCreationError.appLocked }
+        guard let user = sessionStore.currentUser, let space = sessionStore.currentSpace else {
+            throw QuickTaskCreationError.identityUnavailable
+        }
+        _ = try await container.taskApplicationService.createTask(
+            id: screenshot.id, in: space.id, actorID: user.id, draft: screenshot.taskDraft()
+        )
+        await homeViewModel.reload(reason: .sync)
+        await refreshTodayWidgetSnapshot()
+    }
+
     func handleAppBecameActive() async {
+        await importSharedScreenshots()
         guard hasCompletedPostLaunchWork, hasEnteredBackgroundSinceLaunch else { return }
         hasEnteredBackgroundSinceLaunch = false
         await homeViewModel.reload(reason: .sync)
@@ -234,6 +282,31 @@ final class AppContext {
 
     func handleAppEnteredBackground() {
         hasEnteredBackgroundSinceLaunch = true
+    }
+
+    func createTaskFromShortcut(title: String, canResolveLocalIdentity: Bool) async throws {
+        guard sessionStore.isAppLocked == false else { throw QuickTaskCreationError.appLocked }
+
+        let identity: PersonalIdentityResolution
+        if let user = sessionStore.currentUser, let space = sessionStore.currentSpace {
+            identity = .ready(user: user, space: space)
+        } else if canResolveLocalIdentity {
+            identity = container.personalIdentityService.resolve(afterInitialCloudImport: false)
+        } else {
+            throw QuickTaskCreationError.identityUnavailable
+        }
+
+        let destination = try await QuickTaskCreation.save(
+            title: title,
+            identity: identity,
+            using: container.taskApplicationService
+        )
+        if hasBootstrapped {
+            await refreshTodayWidgetSnapshot()
+            await homeViewModel.reload(reason: .sync)
+        } else {
+            await refreshTodayWidgetSnapshot(spaceID: destination.spaceID, actorID: destination.actorID)
+        }
     }
 
     func refreshTodayWidgetSnapshot() async {
@@ -251,6 +324,10 @@ final class AppContext {
             return
         }
 
+        await refreshTodayWidgetSnapshot(spaceID: spaceID, actorID: actorID)
+    }
+
+    private func refreshTodayWidgetSnapshot(spaceID: UUID, actorID: UUID) async {
         todayWidgetContextStore.write(TodayWidgetSharedContext(spaceID: spaceID, actorID: actorID))
         do {
             try await todayWidgetSnapshotWriter.refreshTodayWidgetSnapshot()

@@ -34,6 +34,10 @@ struct LivePersonalDataFileCleaner: PersonalDataFileCleaning {
             try fileManager.removeItem(at: avatarDirectory)
         }
 
+        if let inbox = appGroupContainerURL?.appending(path: SharedScreenshot.inboxName),
+           fileManager.fileExists(atPath: inbox.path) {
+            try fileManager.removeItem(at: inbox)
+        }
         try TodayWidgetSnapshotStore(containerURL: appGroupContainerURL).clear()
         if let legacyAnniversaryURL = appGroupContainerURL?.appending(
             path: "anniversary-widget-snapshot.json"
@@ -125,6 +129,7 @@ final class PersonalDataDeletionService {
 
     private func deleteManifestFromStore() throws {
         let context = ModelContext(container)
+        for value in try context.fetch(FetchDescriptor<PersistentTaskScreenshot>()) { context.delete(value) }
         for value in try context.fetch(FetchDescriptor<PersistentTaskLifecycleEvent>()) { context.delete(value) }
         for value in try context.fetch(FetchDescriptor<PersistentItemOccurrenceCompletion>()) { context.delete(value) }
         for value in try context.fetch(FetchDescriptor<PersistentTaskSubtask>()) { context.delete(value) }
@@ -179,6 +184,7 @@ private struct PersonalDataDeletionManifest {
             periodicTasks.count,
             projects.count,
             spaces.count,
+            try context.fetchCount(FetchDescriptor<PersistentTaskScreenshot>()),
             try context.fetchCount(FetchDescriptor<PersistentUserProfile>()),
             try context.fetchCount(FetchDescriptor<PersistentTaskSubtask>()),
             try context.fetchCount(FetchDescriptor<PersistentItemOccurrenceCompletion>()),

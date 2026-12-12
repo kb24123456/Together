@@ -38,6 +38,7 @@ enum LocalServiceFactory {
         let userProfileRemote = UserProfileRemoteRepository()
 
         let container = AppContainer(
+            modelContainer: modelContainer,
             personalIdentityService: PersonalIdentityService(container: modelContainer),
             taskApplicationService: taskApplicationService,
             syncCoordinator: syncCoordinator,

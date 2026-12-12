@@ -103,6 +103,7 @@ struct HomeView: View {
     @Bindable var routinesViewModel: RoutinesViewModel
     let isRoutinesModePresented: Bool
     var isRootSurfaceVisible = true
+    var isScreenshotPeekPresented = false
     @Binding var isWeeklyReviewMenuPresented: Bool
     @Binding var weeklyReviewMenuSourceFrame: CGRect
     @AccessibilityFocusState.Binding var weeklyReviewMenuFocus: HomeWeeklyReviewMenuFocus?
@@ -160,6 +161,7 @@ struct HomeView: View {
             )
         ) {
             HomeOverdueSummarySheet(viewModel: viewModel)
+                .modifier(ScreenshotBackgroundBlur())
         }
         .sheet(
             isPresented: Binding(
@@ -244,6 +246,7 @@ struct HomeView: View {
         viewModel.isOverdueSheetPresented
             || viewModel.isWeeklyCompletedSheetPresented
             || viewModel.dateArrangementSession != nil
+            || isScreenshotPeekPresented
             || isWeeklyReviewMenuPresented
     }
 
@@ -1947,8 +1950,11 @@ struct HomeTimelineRow: View {
                         : (entry.isCompleted ? "恢复\(entry.title)" : "完成\(entry.title)")
                 )
             } content: {
-                VStack(alignment: .leading, spacing: AppTheme.hierarchy.spacing.inline) {
+                HStack(spacing: 8) {
                     titleContent
+                    if !isBatchSelecting {
+                        TaskScreenshotButton(taskID: entry.itemID)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -2722,6 +2728,7 @@ private struct HomeOverdueSummarySheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var viewModel: HomeViewModel
+    @State private var screenshotPeek: ScreenshotPeek?
     @State private var displayedEntries: [HomeOverdueEntry] = []
     @State private var animatingCompletionIDs: Set<UUID> = []
     @State private var reschedulingIDs: Set<UUID> = []
@@ -2789,7 +2796,13 @@ private struct HomeOverdueSummarySheet: View {
         .onDisappear {
             if viewModel.isOverdueBatchSelecting { viewModel.cancelBatchSelection() }
         }
-        .interactiveDismissDisabled(viewModel.isBatchProcessing)
+        .modifier(ScreenshotPeekLayer(selection: $screenshotPeek))
+        .overlay(alignment: .topLeading) {
+            ScreenshotPeekCloseButton(selection: $screenshotPeek)
+                .padding(.leading, AppTheme.spacing.xl)
+                .padding(.top, AppTheme.spacing.lg)
+        }
+        .interactiveDismissDisabled(viewModel.isBatchProcessing || screenshotPeek != nil)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.hidden)
         .presentationContentInteraction(.scrolls)
@@ -2810,6 +2823,7 @@ private struct HomeOverdueSummarySheet: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
+        .modifier(ScreenshotControlVisibility(peek: screenshotPeek))
     }
 
     @ViewBuilder

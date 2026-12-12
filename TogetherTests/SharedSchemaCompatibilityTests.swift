@@ -6,10 +6,10 @@ import TogetherCore
 
 @Suite("iPhone shared SwiftData schema compatibility", .serialized)
 struct SharedSchemaCompatibilityTests {
-    @Test("Production schema uses V4 with task lifecycle events and without templates")
+    @Test("Production schema uses V5 with task lifecycle events and without templates")
     @MainActor
     func productionSchemaUsesSharedV1() {
-        let productionSchema = Schema(versionedSchema: Together.TogetherSchemaV4.self)
+        let productionSchema = Schema(versionedSchema: Together.TogetherSchemaV5.self)
         #expect(Set(productionSchema.entities.map(\.name)) == [
             "PersistentUserProfile",
             "PersistentSpace",
@@ -22,10 +22,11 @@ struct SharedSchemaCompatibilityTests {
             "PersistentItemOccurrenceCompletion",
             "PersistentPeriodicTask",
             "PersistentTaskLifecycleEvent",
+            "PersistentTaskScreenshot",
         ])
     }
 
-    @Test("Existing V1 iPhone store migrates through V4 without data loss")
+    @Test("Existing V1 iPhone store migrates through V5 without data loss")
     @MainActor
     func existingStoreReopensWithoutDataLoss() throws {
         let directory = FileManager.default.temporaryDirectory
@@ -93,7 +94,7 @@ struct SharedSchemaCompatibilityTests {
         }
 
         do {
-            let sharedSchema = Schema(versionedSchema: Together.TogetherSchemaV4.self)
+            let sharedSchema = Schema(versionedSchema: Together.TogetherSchemaV5.self)
             let configuration = ModelConfiguration(
                 "TogetherStore",
                 schema: sharedSchema,

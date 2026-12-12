@@ -1,6 +1,8 @@
 import Foundation
+import SwiftData
 
 struct AppContainer {
+    var modelContainer: ModelContainer? = nil
     let personalIdentityService: PersonalIdentityService
     let taskApplicationService: TaskApplicationServiceProtocol
     let syncCoordinator: SyncCoordinatorProtocol

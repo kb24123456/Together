@@ -85,9 +85,12 @@
 - OCR 默认使用 Apple 原生 Vision / VisionKit。
 - Vision 请求不得阻塞主线程。
 - OCR 结果必须先进入草稿确认流，不允许直接创建真实任务或项目。
-- 多行文字导入必须使用用户主动触发的 SwiftUI `PasteButton`；禁止通过 `UIPasteboard.general` 预读、轮询或后台监听剪贴板。
-- 粘贴文字与 OCR 识别文本共用本地确定性解析器和草稿确认流，不依赖 Apple 智能、Foundation Models 或自然语言日期推断。
-- 若使用 Foundation Models 做结构化解析，必须检查可用性，使用结构化输出，并提供本地规则 fallback。
+- 粘贴截图和多行文字必须使用用户主动触发的 SwiftUI `PasteButton`；禁止通过 `UIPasteboard.general` 预读、轮询或后台监听剪贴板。
+- 相机、照片与粘贴多行文字共用本地确定性解析器和草稿确认流。
+- 粘贴截图在 Vision 识别后检查 `SystemLanguageModel.default` 和输入语言可用性，使用结构化输出提取原文证据和日期短语。App 校验并计算具体日期，缺少依据时留空。模型不可用或生成失败时保留失败类别，使用本地规则筛选有日期或明确请求措辞的行动句；候选默认未选中，完整 OCR 文本仅供预览。
+- 系统分享的图片由扩展预览并显式确认。扩展原子写入受保护的 App Group 收件文件，主 App 在个人空间就绪、解锁后以稳定 ID 导入。任务与截图附件使用同一 SwiftData 事务，删除任务和删除全部数据须覆盖附件。
+- 「截屏记待办」前台 App Intent 以图片文件接收快捷指令的截屏结果。原图和裁切草稿仅在内存中，个人空间就绪或解锁后显示裁切页。各裁切范围各自识别，异步结果不可覆盖其他选区。确认使用与分享导入相同的任务草稿映射和事务，失败复用同一任务 ID 和裁切范围重试。
+- 一次确认导入多条，若部分任务写入成功，仅保留待重试的草稿，立即刷新已添加的任务。
 
 ### 3.4 工程卫生
 - 若仓库启用了 `Localizable.xcstrings`，新增用户可见文案优先走字符串目录，不要把文案硬编码散落在页面中。
@@ -106,9 +109,11 @@
 - “任务提醒”关闭时同时取消任务提醒、早间摘要、晚间总结与旧摘要；“每日摘要”关闭后，后续任务写入不得重新安排摘要。通知权限只在用户主动开启相关功能时按需请求；拒绝后由 Profile 就地进入系统通知设置。
 
 ### 3.7 App Intents 边界
-- 当前不注册用于新建任务的 `AppIntent`、`AppShortcutsProvider`、Siri / Spotlight phrase 或进程内 handoff 队列。应用内创建由 `AppRouter` 与独立 `TaskCreationView` 负责；`together://new-task` 仍作为 Widget 等现有入口的前台深链，并复用同一创建页。
+- `QuickCaptureTodoIntent` 在 `perform()` 内先请求标准本机实时活动，再由 `requestValue` 获取缺失标题。兼容动作 `CreateTodoIntent` 可接收外部标题，保存后再请求反馈。两个动作都使用主 App 进程的后台模式和本机解锁认证，复用 `TaskApplicationService.createTask`。后台与前台启动复用同一个 `AppContext`；只向已确认的个人空间写入，恢复中、应用锁开启或存储不可用时返回明确错误。成功后刷新今日 Widget，维持现有 SwiftData / CloudKit 链路。
+- 反馈仅在保存成功后将同一实时活动更新为完成态。取消、错误与正常结束均按活动 ID 清理，同时运行的动作彼此不接管反馈。App 启动或再次请求反馈时清理本类残留活动。活动载荷不含任务标题或任务 ID；实时活动不可用时创建仍可完成。系统决定输入提示与实时活动的实际展示时机和尺寸。
+- 应用内创建由 `AppRouter` 与独立 `TaskCreationView` 负责；`together://new-task` 仍作为前台深链，并复用同一创建页。快捷创建仅提供可组合的 App Intent 动作，不额外注册 App Shortcut、Siri 语句、Spotlight 索引或前台路由队列。
 - Widget 完成与 Live Activity 完成仍保留各自的 `AppIntent`，并继续遵守统一应用层完成语义、最小共享事务、失败关闭和回到 App 的既有约束。
-- 未经新的产品决策与完整系统入口验收，不得重新增加系统级创建 Shortcut、`AppEntity`、Core Spotlight 内容索引或后台数据库写入。
+- 新的系统级任务动作及其写入范围按产品规格确认，真机验收覆盖操作按钮输入、冷启动、锁与失败反馈。
 
 ## 4. 架构原则
 - 业务逻辑与 View 分离。
