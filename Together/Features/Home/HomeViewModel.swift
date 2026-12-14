@@ -679,6 +679,7 @@ final class HomeViewModel {
             return
         }
 
+        let hasBaseline = loadState == .loaded
         loadState = .loading
         StartupTrace.mark("HomeViewModel.reload.fetch.begin reason=\(reason)")
         do {
@@ -698,10 +699,10 @@ final class HomeViewModel {
             let persistedInsertedIDs = insertedItemIDs.intersection(visibleItemIDs)
             let nextInsertedIDs = expectedInsertedItemIDs.intersection(visibleItemIDs)
 
-            // 同步到达的新任务也标记为 inserted，触发入场动画
-            let arrivedIDs = visibleItemIDs.subtracting(previousIDs).subtracting(expectedInsertedItemIDs)
+            // 首次读取的本地任务直接显示，只有已加载列表中的增量才需要入场。
+            let arrivedIDs = hasBaseline ? visibleItemIDs.subtracting(previousIDs) : []
 
-            if reason.animatesItemChanges {
+            if reason.animatesItemChanges && (hasBaseline || !nextInsertedIDs.isEmpty) {
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
                     items = fetchedItems
                 }
@@ -883,7 +884,7 @@ final class HomeViewModel {
         replaceInlineDraft(draft)
     }
 
-    func updateDraftReminder(_ remindAt: Date) {
+    func updateDraftReminder(_ remindAt: Date?) {
         mutateInlineDraft { $0.remindAt = remindAt }
     }
 
@@ -1471,6 +1472,11 @@ final class HomeViewModel {
 
     var timelineEntries: [HomeTimelineEntry] {
         activeTimelineEntries + completedTimelineEntries
+    }
+
+    // A screenshot can open a task that the timeline currently groups into the overdue sheet.
+    func detailEntry(for itemID: UUID) -> HomeTimelineEntry? {
+        item(for: itemID).map(makeTimelineEntry)
     }
 
     func timelineEntry(for itemID: UUID) -> HomeTimelineEntry? {

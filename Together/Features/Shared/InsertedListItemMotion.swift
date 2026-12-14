@@ -24,6 +24,8 @@ struct InsertedListItemMotionModifier: ViewModifier {
             .onDisappear {
                 completionTask?.cancel()
                 completionTask = nil
+                isSettled = true
+                hasAnimatedCurrentInsertion = false
             }
     }
 
@@ -61,6 +63,7 @@ struct InsertedListItemMotionModifier: ViewModifier {
         completionTask?.cancel()
         completionTask = Task { @MainActor in
             await Task.yield()
+            guard !Task.isCancelled else { return }
             withAnimation(insertionAnimation) {
                 isSettled = true
             }

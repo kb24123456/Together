@@ -1,117 +1,25 @@
-# Repository Instructions
+# Together 项目约定
 
-- 本仓库 `Together` 的 GitHub 远端仓库固定为 `https://github.com/kb24123456/Together.git`
-- 默认 `origin` 应指向上述地址
-- 后续在本仓库内进行提交、推送、分支协作时，均以该远端仓库为唯一目标
-- 如需变更远端，必须先得到用户明确确认，不能擅自切换到其他 GitHub 仓库
-- 本仓库所有 iOS UI 设计与前端实现，必须优先遵循 Apple 官方设计规范与安全区域约束
-- 设计稿、Pencil 线框、高保真视觉稿、SwiftUI 页面实现，均必须预留顶部和底部安全区域，避免与动态岛、状态栏、Home Indicator、底部系统手势区域、Tab Bar 发生遮挡或误触冲突
-- 底部导航条、悬浮按钮、顶部返回按钮、胶囊按钮等系统级控件，默认按 iOS 原生布局习惯放置，不允许仅为了视觉效果侵入安全区域
-- 液态玻璃风格组件优先复用或贴近 Apple 标准导航和控件行为，避免做出与系统层级冲突的高饱和装饰性假玻璃
-- 具体规则与来源维护在 `/Users/papertiger/Desktop/Together/DESIGN_GUIDELINES.md`，后续所有 UI 设计与实现默认遵循该文件
+## 工作范围
 
-# AGENTS.md
+- 默认在 `main` 工作，用户明确要求才新建分支。提交、推送和分支协作的唯一远端是 `origin` 指向的 `https://github.com/kb24123456/Together.git`。变更远端须先确认。一次提交解决一个问题，提交前完成相称验证。
+- 首次接触或跨模块工作先了解产品定位与相关工程约束。局部任务只查相关章节与实现。产品范围以 `PRODUCT_SPEC.md` 为准，架构、数据、测试以 `DEVELOPMENT_GUIDELINES.md` 为准，涉及界面或动效时查 `DESIGN_GUIDELINES.md`。这些主文档优先于本页摘要。
+- 需求与产品规格冲突，或需新定关键设计方向、核心模型、状态机、信息架构、第三方依赖、数据迁移方案或扩大上述范围时，先说明取舍并取得确认。已授权范围内沿用现有结构，自主完成必要的跨模块实现、修复和验证。同步纠正本次范围内已核实的文档偏差。
 
-## 1. 作用
-- 本文件用于约束 Codex 在项目「一起 / Together」中的执行方式。
-- 目标：统一 Codex 的执行口径、文档读取顺序与修改边界，减少返工与偏航。
-- 通用协作方式沿用全局 Codex 规范；本文件补充 Together 特有的产品、工程和验收约束。
+## 产品与数据
 
-## 2. 文档职责与优先级
-- `PRODUCT_SPEC.md`：唯一产品规格主文档，负责产品定位、MVP 范围、信息架构、页面需求。
-- `DEVELOPMENT_GUIDELINES.md`：唯一工程规范主文档，负责技术约束、架构原则、测试与提交流程。
-- `DESIGN_GUIDELINES.md`：唯一设计规范主文档，负责视觉基线、安全区域、动效与专项页面设计规则。
-- `AGENTS.md`：只负责 Codex 的执行规则、提问条件、输出方式与文档读取要求。
-- 若内容重复，以上三份主文档优先于本文件中的摘要描述。
+- 纯单人 iPhone Todo。不得新增双人、多人、邀请、共享协作、聊天、关系运营、Supabase（含其 webhook）、RevenueCat、Paywall 或 PremiumGate 能力。OCR 只生成草稿，用户确认后才能写入任务或项目。
+- 本地数据以 SwiftData 为准，跨设备同步与恢复只用 CloudKit private database。旧 Supabase 数据的处置决定不授权清空或重建当前用户数据。
+- 涉及 Widget（包括主 App 写入、共享数据、签名和分发）时按任务查 [Widget 专项规则](docs/WIDGET_GUIDELINES.md)。禁止扩展用局部 SwiftData schema 打开完整主库，禁止只改 snapshot。业务写入限完整共享持久化模块或经审查的最小事务，保证履历、同步、快照和回前台状态一致。
 
-## 3. 按任务读取文档
-- 首次接触项目或处理跨模块任务时，先了解 `PRODUCT_SPEC.md` 的当前定位与范围、`DEVELOPMENT_GUIDELINES.md` 的相关工程约束，以及当前 `AGENTS.md`；涉及 UI 时读取 `DESIGN_GUIDELINES.md` 对应章节。
-- 局部修改只读取相关规范和 `Features / Models / Services` 文件；复杂任务按需查阅 `docs/PROJECT_MEMORY.md` 的相关记录。已读且未变化的内容不重复读，不为小改动重读全部主文档或扫描全仓。
-- 相关文档缺失、过期或与实现冲突时，先核实影响；关键产品或架构差异需确认，已核实且属于本次范围的内容同步修正，不把无关文档整理作为前置任务。
+## iOS 设计与验收
 
-## 4. 响应原则
-- 沿用全局规范的沟通、澄清、自主执行和中途追加消息处理规则。
-- UI、交互、动效沿用用户已确认方向和现行设计规范；常规、可逆的实现细节自主处理，新的关键设计方向先确认，不对已确认事项反复询问。
+- 原生 SwiftUI 工作不自动套用 Expo 或 React Native 实现流程。
+- 设计稿、原型和实现均遵循 Apple 规范。使用原生导航和控件，Liquid Glass 遵循系统层级。顶部和底部须避让动态岛、状态栏、Home Indicator、手势区和 Tab Bar，保证点击区域可用。需求与系统交互或安全区冲突时，先说明限制与可选方案并取得确认。
+- 未经用户明确要求，不启动 iOS Simulator。UI 运行、交互、截图和 Preview 默认交由用户在物理设备验收，插件和 Skill 默认流程不改变此边界。代码改动按影响做静态检查、Swift 解析、diff 检查、必要的无签名构建及相关测试。纯文档只检查内容与 diff。
+- 交付时区分已编译、已运行、已部署和待真机验证的状态。涉及 TestFlight、同步恢复或真机验收时核对实际 build 与环境，指出受影响的数据链路及未验证项。
 
-## 5. 开发总原则
-- 先核对相关现行规范与授权边界；已明确的方向直接实现，不把文档整理作为前置任务。
-- 优先修改现有文件；仅在缺失关键文档或关键模块时新建文件。
-- 所有实现优先简单、清晰、可维护、可被 AI 理解。
-- 不做过度抽象，不引入无必要复杂架构。
-- 工程、设计、产品细则统一以下沉文档为准，不在本文件重复展开。
+## 项目记忆
 
-## 6. 执行边界
-- 新增或重构 UI、交互、动效时按第 4 节判断是否需要确认；OCR 保留“草稿确认后入库”的产品约束，具体设计沿用已确认方向。
-- 若需求与 `PRODUCT_SPEC.md` 冲突，先指出冲突并确认，不得擅自改方向。
-- 若用户提出的 UI、交互或动效需求与 iOS 原生框架、系统控件行为或安全区域机制冲突，必须先指出冲突点、系统约束和可选取舍，得到确认后再实现；禁止在未说明框架冲突的情况下反复局部修补。
-- 核心数据模型、状态机、信息架构、第三方依赖、用户数据迁移的新方案或范围变化必须先确认；已明确授权的方案内自主实现与验证。既有产品决策保留：允许删除旧 Supabase 数据、不保留 RevenueCat、不保留 Supabase webhook、CloudKit 作为唯一跨设备同步/恢复能力；这不构成任意删除当前用户数据的授权。
-
-## 7. 执行与完成标准
-- 按本次目标确定影响范围和依赖顺序，不把历史迁移步骤作为所有任务的默认流程。
-- 实现、修复、自查和停止验证条件沿用全局规范；真机、TestFlight 和同步恢复等未验证链路单独说明，不能以构建成功代替。
-- iOS UI 运行、交互、截图及 Preview 默认交由用户在物理设备验收；未经用户明确要求，不启动 iOS Simulator。先完成相关静态检查、Swift 解析、diff 检查和必要的无签名构建，并明确真机需验证的状态；Skill 和插件的模拟器默认流程不改变此边界。
-
-## 8. 复杂任务输出要点
-沿用全局规范，不另设固定模板。仅补充 Together 的受影响模块、数据链路和未完成的真机验收。
-
-## 9. 禁止事项
-- 不得忽略相关现行规范；按第 3 节读取，已读且未变化的文档不重复读。
-- 禁止继续按旧的“双人优先 / 情侣优先”逻辑新增功能。
-- 禁止擅自新增多人模式实现。
-- 禁止继续新增 Supabase、RevenueCat、Paywall、PremiumGate、邀请、共享、聊天或关系运营能力。
-- 禁止把 OCR 结果未经用户确认直接写入真实任务或项目。
-- 禁止为了省事把逻辑硬编码进单个页面。
-- 不得超出授权范围跨模块修改；已授权跨模块方案按必要依赖完成实现与验证。
-- 禁止生成与当前任务无关的大段样板代码。
-- 禁止为了视觉效果侵入安全区域或牺牲交互可用性。
-
-## 10. 提交与修改策略
-- 小步修改，小步验证。
-- 一次提交只解决一个清晰问题。
-- 后续默认只在 `main` 上工作，不再为普通功能或修复新建分支；除非用户明确要求创建分支。
-- 修改前说明目的；修改后说明影响。
-- 若任务只要求评估，不要直接改代码。
-- 涉及代码或构建配置的提交前，完成相称的编译与相关验证，UI 运行验证按第 7 节的设备边界执行；纯文档修改检查内容和 diff，不触发 App 构建。未实际运行的检查如实说明。
-
-## 11. token 控制原则
-沿用全局规范的简洁表达与渐进式读取，不重复背景或展开未请求的远期方案。
-
-## 12. Skill 调用规则
-- 沿用全局规范的最小必要集合、精确触发和渐进式读取原则；以当前会话实际提供的 Skill 及其职责边界为准，不维护过时的强制调用清单，也不虚构不可用的技能。
-- Superpowers、深入访谈、Figma 转换和 Apple Knowledge Runtime 的调用边界沿用全局规范。先定位根因和交付前验证不等于必须调用同名 Skill；原生 SwiftUI 不自动采用 Expo/React Native 实现流程。
-
-## 13. 项目记忆与阶段性收尾
-- `docs/PROJECT_MEMORY.md` 是 Codex 在本仓库内的统一项目记忆入口。
-- 复杂任务按第 3 节读取相关主文档及项目记忆，先核实现行事实；无需重复读取无关历史记录。
-- 完成大功能、长时间 bug 修复、架构调整、迁移、性能优化或复杂调研后，必须更新 `docs/PROJECT_MEMORY.md`。
-- 更新项目记忆时只记录长期有效事实：当前进度、已完成事项、关键决策、重要文件、验证命令、遗留问题和下一步。
-- 不要把密钥、token、私人数据、临时日志全文或未经验证的推测写入项目记忆。
-- Claude 旧 worktree 与历史计划只作为参考，不自动视为当前事实；若与当前根目录文档或代码冲突，以当前根目录文档和代码为准。
-- 如果同一类流程重复出现 2-3 次，优先沉淀为 `.agents/skills/` 下的项目 Skill。
-
-## 14. Widget 开发专项规则
-- 新增 Widget、改变共享存储或签名配置、准备分发，或排查能力故障时，核实 App Group、主 App entitlement、Widget entitlement、Apple Developer 后台能力和 provisioning profile 一致；纯展示修改不重复完整后台核验。当前共享组为 `group.com.pigdog.together.shared`。
-- Widget extension 禁止用局部 `@Model` / 局部 SwiftData schema 打开主 App 的完整 SwiftData store。原因是 extension schema 不完整时可能污染或触发主 App store 打开失败，进而造成任务、项目、例行事务等数据风险。
-- Widget 需要改动任务状态时，只允许采用以下两类路径之一：
-  1. 主 App 提供完整、共享、安全的持久化模块；
-  2. Widget 只做经过审查的最小共享写入，例如最小 SQLite transaction 写入任务完成状态、occurrence completion 和 sync outbox。
-- Widget 的 AppIntent 不能只更新 widget snapshot；凡是“完成任务、恢复任务、删除任务、修改状态”等业务动作，必须同时保证主 App 数据源、CloudKit 同步链路、widget snapshot 和回前台 reload 链路一致。
-- Widget snapshot 只能作为展示缓存和动画状态，不是业务真相。业务真相必须回到主 App SwiftData 数据库。
-- Widget 完成动画必须状态驱动：先保留被点任务展示虚线框填充和勾选，再让整行消失，最后让补位任务执行出现动画；不要让勾选图标单独消失，也不要在最后一项完成时直接跳空态。
-- Widget 空态、插画、字号、颜色和文案应优先复用 Today 当前设计语言；如果 Today 使用 `EmptyCalendar` 小猫占位图，widget 不应误用 `EmptyList` 等其他插画。
-- 小号 widget 中，只有虚线完成框可触发完成动作；其他区域应进入 App。实现时要明确 Button / widgetURL 的命中边界，避免整行误触完成或完成框无法触发。
-- Widget 与 App 同步问题必须同时测三条链路：
-  1. App 修改任务后 widget 是否刷新；
-  2. Widget 完成任务后 App 前台列表与下拉刷新结果是否一致；
-  3. App 恢复已完成任务后 widget 是否重新出现对应待办。
-- 如果 widget 或恢复链路导致本地 store 重建、schema/probe 失败、数据缺失，排查时必须检查 SwiftData store、CloudKit private database 状态、App Group store 路径和 Widget SQLite 最小写入逻辑。
-- 真机验证 widget UI / provider 改动时，不能在同一 `CFBundleVersion` 下反复安装后直接判断桌面结果。WidgetKit / SpringBoard 可能复用旧 timeline 渲染缓存，添加页 preview 已更新也不代表桌面 widget 已更新。每次改 widget extension 后应提升主 App 与 extension 的 `CURRENT_PROJECT_VERSION`，或删除重加 widget / 重启后再验收。
-- Widget extension 的 `Info.plist` 必须包含 App Store Connect 要求的基础 bundle 字段，尤其是 `CFBundleDisplayName`。本地 archive 成功不代表 ASC 上传会通过；上传 TestFlight 前应检查归档内 `TogetherWidget.appex/Info.plist`。
-- Widget snapshot 里禁止直接塞未处理的原始头像、相册大图或其他大尺寸图片 Data。主 App 写入前必须生成 widget 专用缩略图，并控制单个 snapshot 总字节量；小号 widget 要有旧 snapshot 大图 Data 的降级兜底，否则可能在桌面宿主快照归档时整块空白。
-- Widget 问题依据证据选择数据层、timeline/provider、受影响 family 渲染树或 SpringBoard 缓存入口；原因不清时逐层证伪。中号/大号正常不能证明小号正常；添加页 preview 正常也不能证明桌面 widget 正常。
-- Widget 文本中的纯数字如果不希望出现本地化千分位分隔符，必须使用 `Text(verbatim:)` 或提前生成非本地化展示字符串，不要使用 `Text("\(number)")` 这类 SwiftUI 本地化插值。
-- 所有 widget 视觉色值必须显式适配 `colorScheme`。背景、强调色、分割线、空态插画、头像占位、头像描边、阴影和完成框都不能只按浅色模式硬编码；新增 widget 前优先复用已有 widget theme。
-- Widget 验证按受影响行为选择，并始终明确未完成的真机部分：
-  - 纯展示变化：`git diff --check`、受影响目标编译及相关 snapshot/展示检查；真机检查受影响 family、内容长度、深浅色和交互。不默认运行同步、删除重装恢复或完整签名核验。
-  - 业务写入、共享 schema、sync outbox、同步或恢复变化：运行相关 snapshot 与 CloudKit/SwiftData 数据一致性测试、`xcodebuild build-for-testing`，并覆盖第 14 节的相关 App ↔ Widget 真机链路；恢复路径变化必须验证删除重装恢复，操作真实数据前核对授权和数据保护条件。
-  - entitlement、签名或分发变化：检查当前归档、App Group 能力、后台配置和对应分发链路。桌面点击、动画和回前台行为在改动影响这些路径时验收。
+- 复杂任务按模块或决策检索 `docs/PROJECT_MEMORY.md`，历史计划和旧 worktree 用当前文档与代码复核。
+- 大功能、长时间排障、架构调整、迁移、性能优化、复杂调研完成或跨会话交接时，把可复用的新事实写入项目记忆。相同主题优先更新已有结论，避免逐轮追加试验过程。无新增事实的例行修改无需记录。详见 [记忆工作流](docs/CODEX_MEMORY_WORKFLOW.md)。

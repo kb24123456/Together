@@ -6,11 +6,11 @@ import WidgetKit
 private enum TodayWidgetTheme {
     static let babyBlue = Color(red: 0.42, green: 0.70, blue: 0.98)
 
-    /// Keep in sync with AppTheme.colors.warmText for dates and overdue text.
+    /// Widget dates and overdue text use AppTheme.colors.warmAccent.
     static func textRed(for colorScheme: ColorScheme) -> Color {
         colorScheme == .dark
             ? Color(red: 1, green: 121.0 / 255, blue: 121.0 / 255)
-            : Color(red: 200.0 / 255, green: 63.0 / 255, blue: 63.0 / 255)
+            : Color(red: 231.0 / 255, green: 81.0 / 255, blue: 81.0 / 255)
     }
 }
 

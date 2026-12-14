@@ -151,7 +151,7 @@ struct TaskDetailView: View {
 
     @ViewBuilder
     private func todoDetail(id: UUID) -> some View {
-        if let entry = homeViewModel.timelineEntry(for: id),
+        if let entry = homeViewModel.detailEntry(for: id),
            let draft = homeViewModel.detailDraft {
             ScrollView {
                 VStack(alignment: .leading, spacing: AppTheme.spacing.md) {
@@ -336,7 +336,7 @@ struct TaskDetailView: View {
     private var isCurrentDetailAvailable: Bool {
         switch route {
         case .todo(let id):
-            homeViewModel.timelineEntry(for: id) != nil && homeViewModel.detailDraft != nil
+            homeViewModel.detailEntry(for: id) != nil && homeViewModel.detailDraft != nil
         case .periodic(let id):
             routinesViewModel.tasks.contains(where: { $0.id == id })
                 && routinesViewModel.detailDraft != nil

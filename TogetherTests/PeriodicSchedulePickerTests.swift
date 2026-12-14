@@ -68,11 +68,12 @@ struct PeriodicSchedulePickerTests {
     @Test func periodicClockHasAllWallTimesAndPreservesOffGridValuesOnOpen() {
         let rule = PeriodicReminderRule(timing: .dayOfPeriod(3), hour: 15, minute: 13, reminderLeadMinutes: 30)
         let draft = PeriodicTimePickerValue.draft(rule: rule)
-        let scale = TaskTimeRulerScale(on: draft.selectedDate, minuteInterval: 5, calendar: PeriodicTimePickerValue.calendar)
-        #expect(scale.times.count == 288)
-        #expect(scale.label(for: draft.selectedTime!) == "15:13")
-        #expect(scale.label(at: scale.nearestIndex(to: draft.selectedTime!)) == "15:15")
-        #expect(scale.times.indices.contains { scale.label(at: $0) == "02:30" })
+        let wheel = TaskTimeWheelSelection(draft: draft, seed: .now, calendar: PeriodicTimePickerValue.calendar)
+        #expect(wheel.hours == Array(0...23))
+        #expect(wheel.minutes.count == 12)
+        #expect(wheel.hour == 15 && wheel.displayedMinute == 13)
+        #expect(wheel.minute == 15)
+        #expect(wheel.draft.selectedTime == PeriodicTimePickerValue.date(hour: 15, minute: 13))
         #expect(rule.reminderLeadMinutes == 30)
         #expect(rule.timing == .dayOfPeriod(3))
     }

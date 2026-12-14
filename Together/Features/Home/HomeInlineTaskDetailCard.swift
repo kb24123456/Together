@@ -478,7 +478,6 @@ struct HomeTaskAttributeFooter: View {
                     if presentation.transitionSource == .time {
                         TaskTimePickerSheet(
                             presentation: presentation,
-                            selectionFeedback: HomeInteractionFeedback.selection,
                             onChange: updateScheduleDraft
                         )
                     } else {
@@ -537,6 +536,9 @@ struct HomeTaskAttributeFooter: View {
         ) {
             openSchedule(from: .time)
         }
+        .taskAttributeClearMenu("清除时间", isEnabled: viewModel.inlineDetailDraft?.hasExplicitTime == true) {
+            viewModel.clearDraftDueTime()
+        }
 
         attributeButton(
             title: reminderTitle,
@@ -548,6 +550,9 @@ struct HomeTaskAttributeFooter: View {
             iconEffectTrigger: reminderIconEffectTrigger
         ) {
             openSchedule(from: .reminder)
+        }
+        .taskAttributeClearMenu("清除提醒", isEnabled: viewModel.inlineDetailDraft?.remindAt != nil) {
+            viewModel.updateDraftReminder(nil)
         }
 
         Button {

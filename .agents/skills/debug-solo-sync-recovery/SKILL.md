@@ -1,77 +1,19 @@
 ---
 name: debug-solo-sync-recovery
-description: Use when Together single-mode tasks, profile, avatar, or other solo data fails to restore after reinstall, TestFlight update, device transfer, or Supabase/CloudKit sync.
+description: Diagnose missing Together data after device changes, updates or reinstalls, and SwiftData or CloudKit sync failures. Skip ordinary UI edits.
 ---
 
-# Debug Solo Sync Recovery
+# Together 单人数据恢复排障
 
-## Goal
+先确认故障发生在原设备、升级后、重装后还是另一台设备。核对实际 build、安装来源、iCloud 账号是否一致、容器和环境，使用最少的脱敏记录标识比较前后状态。不要据空列表推断数据丢失。
 
-Find the exact layer where single-mode data recovery is blocked before proposing a fix.
+## 按证据定位
 
-Do not guess CloudKit, Supabase, iCloud, or TestFlight causes from UI symptoms alone.
+- **本地读写**。查 `Together/Persistence/PersistenceController.swift` 中的 `persistentStoreURL`、App Group 路径与回退路径、schema、迁移和启动探测结果。区分库打不开、目标行缺失、记录存在但未显示。保留原库及关联文件，不自动重置或重建。只在授权范围内检查设备数据。
+- **云端同步**。正常持久化使用 CloudKit private database，Demo 和内存配置不证明生产同步。对照 `Together/Sync/CloudKitSyncConfiguration.swift` 与实际签名，区分本地保存、源端导出、目标端导入和错误。不要用本地 outbox 或单次事件成功推断某条记录已跨设备恢复。
+- **导入后显示**。检查 `Together/App/AppContext.swift` 中的首次导入等待、个人身份解析、当前空间与导入后刷新。头像问题另查资料恢复和资源到达时间，任务问题核对查询、日期和完成状态过滤。
+- **Widget 写入**。仅相关时按 `docs/WIDGET_GUIDELINES.md` 核对共享库、最小事务、履历、outbox、快照与回前台刷新。
 
-## Required Sequence
+## 验证
 
-1. Confirm the scenario:
-   - install path: update, delete-and-reinstall, or second device
-   - current build number
-   - device type
-   - same Apple ID and same Supabase auth account
-   - affected records and titles
-
-2. Check Supabase first:
-   - `device_installations` has the current build number and recent `last_seen_at`
-   - target rows exist in `tasks` or other expected tables by exact id/title
-   - row `space_id` matches the active single space
-
-3. Pull the physical device container if Supabase is missing rows:
-   - copy `Library/Application Support/Together/Together.store`
-   - copy `Together.store-wal`
-   - copy `Together.store-shm`
-   - copy `Library/Preferences/com.pigdog.Together.plist`
-
-4. Inspect local SwiftData:
-   - target local rows exist
-   - their `spaceID` is the canonical single space
-   - `PersistentSyncChange` rows exist for those record ids
-   - lifecycle is `pending`, `sending`, `failed`, or `confirmed`
-   - preserve exact `lastError` text if it explains the blocked layer
-
-5. Classify the blockage:
-   - no local row: creation/persistence failed
-   - local row but no outbox: mutation recording failed
-   - outbox `sending`: stale send recovery or in-flight issue
-   - outbox `failed`: push attempted and failed; inspect error source
-   - outbox `confirmed` but Supabase missing: CloudKit acknowledgement is being mistaken for Supabase acknowledgement
-   - Supabase has row but UI missing: pull/apply/UI reload path failed
-
-6. Only then fix:
-   - add a regression test that fails before the production change
-   - keep Supabase as canonical backend for single-mode recovery
-   - treat Supabase upsert as idempotent by record id
-   - do not use global `lastPushedAt` to skip still-present local outbox rows
-   - do not assume CloudKit confirmed means Supabase has the data
-
-## Known Resolved Incident
-
-On 2026-04-29, build 16 partially recovered single-mode tasks after reinstall:
-
-- `测试22` reached Supabase.
-- `测试11` remained local-only.
-- Device SwiftData still contained both tasks.
-- Outbox rows were blocked around CloudKit state, including `record to insert already exists`.
-- The durable fix was in `SupabaseSoloSyncService.pushPending`: scan `pending / failed / confirmed` outbox rows for the solo space, filter confirmed rows only by whether the entity supports solo Supabase push, upsert to Supabase, then delete the outbox rows after success.
-
-Regression tests must cover CloudKit-confirmed changes both before and after `lastPushedAt`.
-
-## Verification
-
-Minimum verification before declaring fixed:
-
-- solo sync unit tests pass
-- AppContext solo mutation path tests pass
-- iOS simulator build passes
-- physical TestFlight build uploads
-- Supabase contains the test rows after opening the build
-- delete-and-reinstall restores those rows to the Today UI
+按故障层选择能复现问题的测试。身份和资料场景可从 `TogetherTests/TogetherTests.swift` 的个人空间合并与延迟头像导入用例入手。涉及恢复路径的改动须用包含修复的 build 验证实际恢复，注明尚未证实的环节。分发、删除重装和真实数据操作须先核实授权与数据保护条件。遵循项目设备边界。

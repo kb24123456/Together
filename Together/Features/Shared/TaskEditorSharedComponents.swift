@@ -35,6 +35,29 @@ enum TaskAttributeEditorTransitionSource: Hashable, Identifiable {
 }
 
 extension View {
+    func taskAttributeClearMenu(
+        _ title: LocalizedStringKey,
+        isEnabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        let clear = {
+            HomeInteractionFeedback.selection()
+            action()
+        }
+        // Keep the source button mounted when its value changes during a sheet transition.
+        return self
+            .contextMenu {
+                if isEnabled {
+                    Button(title, systemImage: "xmark.circle", role: .destructive, action: clear)
+                }
+            }
+            .accessibilityActions {
+                if isEnabled {
+                    Button(title, action: clear)
+                }
+            }
+    }
+
     @ViewBuilder
     func taskAttributeEditorNavigationTransition(
         from source: TaskAttributeEditorTransitionSource,

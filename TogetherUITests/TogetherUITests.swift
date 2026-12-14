@@ -23,12 +23,68 @@ final class TogetherUITests: XCTestCase {
     }
 
     @MainActor
-    func testExample() throws {
-        // UI tests must launch the application that they test.
+    func testAddOpensCorrectEditorAndCancelPreservesTab() {
         let app = XCUIApplication()
         app.launch()
 
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
+        let bar = app.descendants(matching: .any)["together.home.tabs"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 10))
+        XCTAssertEqual(bar.buttons.count, 3)
+        for (name, heading) in [("待办", "新建待办"), ("定期", "新建定期任务"), ("截图", "新建待办")] {
+            let tab = bar.buttons[name]
+            XCTAssertTrue(tab.waitForExistence(timeout: 10))
+            tab.tap()
+            XCTAssertTrue(tab.wait(for: \.isSelected, toEqual: true, timeout: 3))
+            let pageTitle = app.navigationBars.staticTexts["together.home.title"]
+            XCTAssertTrue(pageTitle.wait(for: \.label, toEqual: name, timeout: 3))
+            // Truncation can leave the full accessibility label in an icon-sized slot.
+            XCTAssertGreaterThan(pageTitle.frame.width, 44)
+            XCTAssertLessThan(pageTitle.frame.midX, app.frame.midX)
+            let add = app.buttons["together.bottom-toolbar.add"]
+            XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 3))
+            for item in bar.buttons.allElementsBoundByIndex {
+                XCTAssertEqual(item.frame.midY, add.frame.midY, accuracy: 3)
+                XCTAssertGreaterThanOrEqual(item.frame.width, 44)
+                XCTAssertEqual(item.frame.height, 62, accuracy: 1)
+                XCTAssertLessThan(item.frame.maxX, add.frame.minX)
+            }
+            XCTAssertGreaterThanOrEqual(add.frame.width, 44)
+            XCTAssertLessThanOrEqual(add.frame.maxX, app.frame.maxX)
+            if app.frame.height > app.frame.width {
+                let right = app.frame.maxX - add.frame.maxX
+                let bottom = app.frame.maxY - add.frame.maxY
+                XCTAssertEqual(right, bottom, accuracy: 2)
+                XCTAssertGreaterThanOrEqual(bottom, 19)
+            }
+            add.tap()
+
+            let title = app.descendants(matching: .any)["together.task-creation.title"]
+            XCTAssertTrue(title.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.navigationBars[heading].exists)
+            app.navigationBars.buttons["取消"].tap()
+            XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(tab.isSelected)
+        }
+    }
+
+    @MainActor
+    func testTabDragCommitsAtReleaseAndCancelsOverAdd() {
+        let app = XCUIApplication()
+        app.launch()
+        let bar = app.descendants(matching: .any)["together.home.tabs"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 10))
+        let routines = bar.buttons["定期"]
+        bar.buttons["待办"].press(forDuration: 0.4, thenDragTo: routines)
+        XCTAssertTrue(routines.wait(for: \.isSelected, toEqual: true, timeout: 3))
+        let add = app.buttons["together.bottom-toolbar.add"]
+        XCTAssertTrue(add.wait(for: \.label, toEqual: "新建定期任务", timeout: 3))
+        routines.press(forDuration: 0.4, thenDragTo: add)
+        XCTAssertTrue(routines.isSelected)
+        XCTAssertTrue(add.isHittable)
+        XCTAssertFalse(app.descendants(matching: .any)["together.task-creation.title"].exists)
+        routines.press(forDuration: 0.4, thenDragTo: bar.buttons["截图"])
+        XCTAssertTrue(bar.buttons["截图"].wait(for: \.isSelected, toEqual: true, timeout: 3))
+        XCTAssertTrue(add.wait(for: \.label, toEqual: "新建待办", timeout: 3))
     }
 
     @MainActor

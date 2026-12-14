@@ -11,7 +11,7 @@ struct ProfileDataManagementView: View {
                         ProfileFlatDestinationRow(
                             title: "删除所有数据",
                             subtitle: "永久删除本机与 iCloud 中的数据",
-                            systemImage: "trash",
+                            icon: .trash,
                             titleColor: AppTheme.colors.danger
                         )
                     }

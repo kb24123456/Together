@@ -35,7 +35,7 @@ struct ProfileView: View {
                         ProfileFlatValueRow(
                             title: "执行回顾",
                             value: executionReviewSubtitle,
-                            systemImage: "chart.bar.doc.horizontal"
+                            icon: .review
                         )
                     }
                     .buttonStyle(.plain)
@@ -46,7 +46,7 @@ struct ProfileView: View {
                         ProfileFlatValueRow(
                             title: "已完成",
                             value: "全部记录",
-                            systemImage: "checkmark.circle"
+                            icon: .completed
                         )
                     }
                     .buttonStyle(.plain)
@@ -56,7 +56,7 @@ struct ProfileView: View {
                     ProfileFlatToggleRow(
                         title: "已完成自动归档",
                         subtitle: "归档后仍可在“已完成”中查看",
-                        systemImage: "archivebox"
+                        icon: .archive
                     ) {
                         Toggle("已完成自动归档", isOn: Binding(
                             get: { viewModel.completedTaskAutoArchiveEnabled },
@@ -71,7 +71,7 @@ struct ProfileView: View {
                         ProfileFlatOptionRow(
                             title: "归档时间",
                             value: "\(viewModel.completedTaskAutoArchiveDays) 天后",
-                            systemImage: "clock.arrow.circlepath"
+                            icon: .archiveTime
                         ) {
                             ForEach(viewModel.completedTaskAutoArchiveOptions, id: \.self) { days in
                                 Button {
@@ -93,7 +93,7 @@ struct ProfileView: View {
                 ProfileFlatSection(title: "提醒") {
                     ProfileFlatToggleRow(
                         title: "任务提醒",
-                        systemImage: "bell"
+                        icon: .bell
                     ) {
                         Toggle("任务提醒", isOn: Binding(
                             get: { viewModel.taskReminderEnabled },
@@ -109,7 +109,7 @@ struct ProfileView: View {
                             ProfileFlatOptionRow(
                                 title: "提醒方式",
                                 value: viewModel.reminderDelivery == .alarm ? "Apple 闹钟" : "普通通知",
-                                systemImage: viewModel.reminderDelivery == .alarm ? "alarm" : "bell"
+                                icon: viewModel.reminderDelivery == .alarm ? .alarm : .notification
                             ) {
                                 Picker(
                                     "提醒方式",
@@ -143,7 +143,7 @@ struct ProfileView: View {
 
                             ProfileFlatToggleRow(
                                 title: "每日摘要",
-                                systemImage: "clock"
+                                icon: .digest
                             ) {
                                 Toggle("每日摘要", isOn: Binding(
                                     get: { viewModel.dailySummaryEnabled },
@@ -169,7 +169,7 @@ struct ProfileView: View {
                     ProfileFlatOptionRow(
                         title: "外观",
                         value: appearanceManager.mode.title,
-                        systemImage: "circle.lefthalf.filled"
+                        icon: .appearance
                     ) {
                         Picker("外观", selection: $appearanceManager.mode) {
                             ForEach(AppearanceMode.allCases, id: \.self) { mode in
@@ -183,7 +183,7 @@ struct ProfileView: View {
 
                     ProfileFlatToggleRow(
                         title: "动态背景",
-                        systemImage: "sparkles"
+                        icon: .ambient
                     ) {
                         Toggle("动态背景", isOn: $ambientBackgroundSettings.isEnabled)
                             .labelsHidden()
@@ -193,7 +193,7 @@ struct ProfileView: View {
                 ProfileFlatSection(title: "隐私与数据") {
                     ProfileFlatToggleRow(
                         title: "应用锁定",
-                        systemImage: "lock"
+                        icon: .lock
                     ) {
                         Toggle("应用锁定", isOn: Binding(
                             get: { viewModel.appLockEnabled },
@@ -212,7 +212,7 @@ struct ProfileView: View {
                         ProfileFlatValueRow(
                             title: "iCloud 同步",
                             value: viewModel.iCloudStatusSummary,
-                            systemImage: "icloud"
+                            icon: .cloud
                         )
                     }
                     .buttonStyle(.plain)
@@ -223,7 +223,7 @@ struct ProfileView: View {
                         ProfileFlatValueRow(
                             title: "数据管理",
                             value: "",
-                            systemImage: "externaldrive"
+                            icon: .storage
                         )
                     }
                     .buttonStyle(.plain)
@@ -234,7 +234,7 @@ struct ProfileView: View {
                         ProfileFlatValueRow(
                             title: "一二",
                             value: "版本 \(viewModel.appVersionString)",
-                            systemImage: "info.circle"
+                            icon: .about
                         )
                     }
                     .buttonStyle(.plain)
@@ -343,8 +343,8 @@ private struct ProfileCompactIdentityRow: View {
                     overrideImage: avatar.overrideImage
                 )
 
-                Image(systemName: "pencil")
-                    .font(AppTheme.typography.hierarchy(.supporting, weight: .semibold))
+                ProfileIcon.edit
+                    .scaleEffect(0.75)
                     .foregroundStyle(AppTheme.colors.title)
                     .frame(
                         width: AppTheme.hierarchy.spacing.section,

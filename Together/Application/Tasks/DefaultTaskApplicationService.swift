@@ -273,10 +273,10 @@ actor DefaultTaskApplicationService: TaskApplicationServiceProtocol {
         actorID: UUID,
         referenceDate: Date
     ) async throws -> Item {
-        let existing = try await existingTask(in: spaceID, taskID: taskID)
+        let existing = try await existingTask(in: spaceID, taskID: taskID, includingCompletedHistory: true)
         let isCompletedOnReferenceDate = existing.isCompleted(on: referenceDate, calendar: calendar)
 
-        if isCompletedOnReferenceDate || existing.status == .completed {
+        if isCompletedOnReferenceDate || existing.status == .completed || (existing.repeatRule == nil && existing.completedAt != nil) {
             let saved = try await itemRepository.markIncomplete(
                 itemID: taskID,
                 actorID: actorID,
@@ -420,7 +420,7 @@ actor DefaultTaskApplicationService: TaskApplicationServiceProtocol {
     }
 
     func deleteTask(in spaceID: UUID, taskID: UUID, actorID: UUID) async throws {
-        let item = try await existingTask(in: spaceID, taskID: taskID)
+        let item = try await existingTask(in: spaceID, taskID: taskID, includingCompletedHistory: true)
         guard SoloPermissionService.canDeleteTask(item, actorID: actorID) else {
             throw PermissionError.notCreator
         }
@@ -476,7 +476,14 @@ actor DefaultTaskApplicationService: TaskApplicationServiceProtocol {
             }
     }
 
-    private func existingTask(in spaceID: UUID, taskID: UUID) async throws -> Item {
+    private func existingTask(in spaceID: UUID, taskID: UUID, includingCompletedHistory: Bool = false) async throws -> Item {
+        // Screenshot history can outlive the active timeline. Keep edits limited to active items.
+        if includingCompletedHistory {
+            guard let item = try await itemRepository.fetchItem(itemID: taskID), item.spaceID == spaceID,
+                  !item.isArchived || (item.repeatRule == nil && item.completedAt != nil)
+            else { throw RepositoryError.notFound }
+            return item
+        }
         let items = try await itemRepository.fetchActiveItems(spaceID: spaceID)
         guard let item = items.first(where: { $0.id == taskID }) else {
             throw RepositoryError.notFound

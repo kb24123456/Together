@@ -25,7 +25,6 @@ Last verified: 2026-06-25 from Apple official developer pages.
 - Use Device Hub and modern Xcode run destinations for real-device validation.
 - Use Instruments Top Functions and Organizer Metric Goals when animation or scrolling feels slow.
 - Use Xcode issue output seriously under Swift 6.2+ and iOS 27 SDKs; warnings may represent future errors.
-- Use editor agent planning or `/plan` style workflows for larger UI migrations, but still validate with local build/test.
 
 ## Together-Specific Guidance
 
@@ -40,7 +39,7 @@ Last verified: 2026-06-25 from Apple official developer pages.
 
 ## Verification Checklist
 
-- For animation changes: test same-day tasks, future-dated tasks, recurring tasks, first completed item, and completed-section already-visible cases.
+- For Today task-completion animation changes: test same-day tasks, future-dated tasks, recurring tasks, first completed item, and completed-section already-visible cases.
 - For list identity changes: confirm business IDs remain stable while presentation IDs can change by section/state.
 - For input views: verify Chinese IME composition on device, especially WeChat input method.
 - For Xcode 27 beta behavior: distinguish real failures from existing actor-isolation warnings, but do not introduce new warnings.

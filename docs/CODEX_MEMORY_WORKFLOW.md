@@ -1,66 +1,13 @@
-# Codex Memory Workflow
+# Together 项目记忆工作流
 
-## 结论
+项目规则与写入条件见 [AGENTS.md](../AGENTS.md)。项目事实保存在 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)，重复且稳定的操作流程才考虑放入 `.agents/skills/`。本项目不依赖全局记忆或 Chronicle。
 
-本项目使用四层机制承接 Claude 历史上下文，并让 Codex 形成可持续记忆：
+## 查阅
 
-1. `AGENTS.md`：强规则和项目执行约束。
-2. `docs/PROJECT_MEMORY.md`：当前项目进度、决策和可复用事实。
-3. `.agents/skills/`：高频工作流。
-4. Codex Memories：可选，用于自动沉淀用户偏好和稳定习惯。
+依据任务选择相关主文档，按功能、文件名或决策搜索项目记忆。先看最新结论和未完成验收。旧计划、Claude worktree 和已替代的记录只用于追溯。遇到冲突，以现行主文档和实际实现分别核对要求与现状。
 
-Chronicle 暂不开启。
+## 写入
 
-## 开始复杂任务
+用 `stage-memory-update` 整理值得跨会话保留的变化。记录日期、当前结论、必要的理由和代码入口，以及能复用的验证结果、限制和下一步。明确区分编译、测试、安装和真机验收。
 
-要求 Codex 先读：
-
-```text
-AGENTS.md
-PRODUCT_SPEC.md
-DEVELOPMENT_GUIDELINES.md
-DESIGN_GUIDELINES.md
-docs/PROJECT_MEMORY.md
-```
-
-如果任务涉及具体模块，再继续读取相关 `Features / Domain / Services / Persistence / Sync` 文件。
-
-## 阶段性完成后
-
-使用项目 Skill：
-
-```text
-使用 stage-memory-update 工作流收尾：总结本阶段，更新 docs/PROJECT_MEMORY.md，并指出是否需要沉淀新 Skill。
-```
-
-适用场景：
-
-- 完成一个大功能。
-- 完成一次长时间 bug 修复。
-- 完成架构调整、迁移、性能优化或复杂调研。
-- 完成跨会话阶段任务。
-
-## Claude 历史资料承接方式
-
-- Claude 留下的根目录文档可作为上下文来源。
-- `.claude/worktrees/*` 是历史 worktree，不能直接等同当前主分支事实。
-- 任何来自历史计划的结论，写入 `PROJECT_MEMORY.md` 前都要和当前根目录文档或代码校验。
-
-## 可选全局配置
-
-如果决定开启 Codex Memories，在 `~/.codex/config.toml` 中加入：
-
-```toml
-[features]
-memories = true
-
-[memories]
-generate_memories = true
-use_memories = true
-```
-
-说明：
-
-- 这是用户级配置，不提交到项目仓库。
-- 关键项目事实仍必须写入 `docs/PROJECT_MEMORY.md`。
-- 团队和项目强规则仍必须写入 `AGENTS.md`。
+同一阶段的多轮尝试合并为当前结论，保留需要追溯的历史决策，标明已被替代的做法。不要保存密钥、token、私人数据、完整日志或未经核实的推测。项目记忆不改变全局配置或授权范围。

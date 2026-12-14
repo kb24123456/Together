@@ -1,4 +1,4 @@
 interface:
   display_name: "Xcode 27 SwiftUI Modernization"
-  short_description: "Apply WWDC26 SwiftUI and Xcode 27 guidance to Together UI work."
-  default_prompt: "Use this skill when updating Together SwiftUI UI, animations, lists, drag and drop, Liquid Glass, AsyncImage, UIKit interop, or Xcode 27 verification workflows."
+  short_description: "Review Together SwiftUI migrations for iOS 27 and Xcode 27"
+  default_prompt: "Use $xcode27-swiftui-modernization to check this Together SwiftUI change for iOS 27 compatibility."

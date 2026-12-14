@@ -9,85 +9,111 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct SharedScreenshotTests {
-    @Test func peekDismissalUsesDistanceOrSpeedInAnyDirection() {
-        for direction in [CGSize(width: 1, height: 0), CGSize(width: -1, height: 0),
-                          CGSize(width: 0, height: 1), CGSize(width: 0, height: -1),
-                          CGSize(width: -0.6, height: 0.8), CGSize(width: 0.8, height: -0.6)] {
-            func offset(_ distance: CGFloat) -> CGSize {
-                CGSize(width: direction.width * distance, height: direction.height * distance)
+    @Test func peekUsesTheOverlayOriginAcrossScrolledTabContent() throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let overlay = UIView(frame: CGRect(x: 0, y: 116, width: 402, height: 724))
+        let tab = UIScrollView(frame: window.bounds)
+        tab.contentInsetAdjustmentBehavior = .never
+        tab.contentSize = CGSize(width: 402, height: 1400)
+        let image = UIView(frame: CGRect(x: 28, y: 414, width: 346, height: 150))
+        window.addSubview(tab)
+        window.addSubview(overlay)
+        tab.addSubview(image)
+        tab.contentOffset.y = 200
+        let viewport = ScreenshotBackdropSource()
+        let thumbnail = ScreenshotBackdropSource()
+        viewport.anchor = overlay
+        thumbnail.anchor = image
+
+        #expect(viewport.frame(of: thumbnail) == CGRect(x: 28, y: 98, width: 346, height: 150))
+        tab.contentOffset.y = 320
+        // Keep the full crop for partially visible images.
+        #expect(viewport.frame(of: thumbnail) == CGRect(x: 28, y: -22, width: 346, height: 150))
+        image.removeFromSuperview()
+        #expect(viewport.frame(of: thumbnail) == nil)
+    }
+
+    @Test func dragLocksHorizontalPagingAndZoomedReading() {
+        for sign: CGFloat in [-1, 1] {
+            let diagonal = CGPoint(x: sign * 600, y: -300)
+            #expect(ScreenshotViewerLayout.drag(velocity: diagonal, zoom: 1, offset: 0, overflow: 0) == .page)
+            #expect(ScreenshotViewerLayout.drag(velocity: diagonal, zoom: 2, offset: 0, overflow: 0) == .read)
+            let vertical = CGPoint(x: 150, y: sign * 450)
+            #expect(ScreenshotViewerLayout.drag(velocity: vertical, zoom: 1, offset: 0, overflow: 0) == .dismiss)
+            #expect(ScreenshotViewerLayout.drag(velocity: vertical, zoom: 1.2, offset: 0, overflow: 0) == .read)
+            #expect(!ScreenshotViewerLayout.shouldDismiss(distance: sign * 59, speed: sign * 649))
+            #expect(ScreenshotViewerLayout.shouldDismiss(distance: sign * 60, speed: 0))
+            #expect(ScreenshotViewerLayout.shouldDismiss(distance: sign * 10, speed: sign * 650))
+        }
+    }
+
+    @Test func rapidReversalRejectsLateOpeningAndDuplicateCloses() {
+        for _ in 0..<100 {
+            var transition = ScreenshotTransition()
+            let events = [transition.close(), transition.open(), transition.open(),
+                          transition.close(), transition.didOpen(), transition.close()]
+            #expect(events == [false, true, false, true, false, false])
+            #expect(!transition.acceptsInput)
+        }
+    }
+
+    @Test func settledAndReducedMotionFlowsUseSamePhases() {
+        for fade in [false, true] {
+            var transition = ScreenshotTransition()
+            let open = transition.open()
+            #expect(open)
+            #expect(ScreenshotTransition.duration(opening: true, fadeOnly: fade) == (fade ? 0.15 : 0.25))
+            let didOpen = transition.didOpen()
+            #expect(didOpen)
+            #expect(transition.acceptsInput)
+            let close = transition.close()
+            #expect(close)
+            #expect(ScreenshotTransition.duration(opening: false, fadeOnly: fade) == (fade ? 0.15 : 0.23))
+        }
+    }
+
+    @Test func longImageOnlyDismissesOutwardFromAnEdge() {
+        func drag(_ y: CGFloat, at offset: CGFloat) -> ScreenshotViewerLayout.Drag {
+            ScreenshotViewerLayout.drag(velocity: CGPoint(x: 10, y: y), zoom: 1, offset: offset, overflow: 900)
+        }
+        #expect(drag(80, at: 0) == .dismiss)
+        #expect(drag(-80, at: 0) == .read)
+        #expect(drag(80, at: 300) == .read)
+        #expect(drag(-80, at: 300) == .read)
+        #expect(drag(80, at: 900) == .read)
+        #expect(drag(-80, at: 900) == .dismiss)
+    }
+
+    @Test func pageWindowDoesNotWrapOrRetainDistantPages() {
+        #expect(ScreenshotViewerLayout.neighbors(of: 0, count: 1) == 0...0)
+        #expect(ScreenshotViewerLayout.neighbors(of: 0, count: 6) == 0...1)
+        #expect(ScreenshotViewerLayout.neighbors(of: 3, count: 6) == 2...4)
+        #expect(ScreenshotViewerLayout.neighbors(of: 5, count: 6) == 4...5)
+    }
+
+    @Test func flightFillsEachThumbnailWithoutStretching() {
+        for source in [CGRect(x: 319, y: 220, width: 56, height: 44), CGRect(x: 16, y: 60, width: 175, height: 320)] {
+            for size in [CGSize(width: 354, height: 330), CGSize(width: 64, height: 580),
+                         CGSize(width: 350, height: 35)] {
+                let rect = ScreenshotViewerLayout.aspectFill(size, in: source)
+                #expect(abs(rect.midX - source.midX) < 0.001 && abs(rect.midY - source.midY) < 0.001)
+                #expect(abs(rect.width / rect.height - size.width / size.height) < 0.00001)
+                #expect(rect.width >= source.width - 0.001 && rect.height >= source.height - 0.001)
+                #expect(abs(rect.width - source.width) < 0.001 || abs(rect.height - source.height) < 0.001)
             }
-            #expect(!ScreenshotViewerLayout.shouldDismiss(offset(59), velocity: offset(649)))
-            #expect(ScreenshotViewerLayout.shouldDismiss(offset(60), velocity: .zero))
-            #expect(ScreenshotViewerLayout.shouldDismiss(offset(14), velocity: offset(650)))
         }
     }
 
-    @Test func peekDragShrinksWithDiminishingReturnsInAnyDirection() {
-        let target = CGRect(x: 24, y: 110, width: 350, height: 420)
-        #expect(ScreenshotViewerLayout.dragged(target, translation: .zero) == target)
-        var previous: CGFloat = 1
-        var previousDrop: CGFloat = 1
-        for distance in stride(from: CGFloat(20), through: 200, by: 20) {
-            let translation = CGSize(width: -0.6 * distance, height: 0.8 * distance)
-            let rect = ScreenshotViewerLayout.dragged(target, translation: translation)
-            let scale = rect.width / target.width
-            #expect(abs(rect.midX - target.midX - translation.width) < 0.001)
-            #expect(abs(rect.midY - target.midY - translation.height) < 0.001)
-            #expect(abs(scale - rect.height / target.height) < 0.001)
-            #expect(scale >= 0.78 && scale < previous)
-            #expect(previous - scale < previousDrop)
-            if distance == 60 { #expect(abs(scale - 0.87) < 0.01) }
-            if distance == 180 { #expect(abs(scale - 0.78) < 0.01) }
-            previousDrop = previous - scale
-            previous = scale
-        }
-    }
-
-    @Test func screenshotCornersAdaptToVeryNarrowCrops() {
-        #expect(ScreenshotViewerLayout.cornerRadius(for: CGSize(width: 330, height: 610)) == 40)
-        #expect(ScreenshotViewerLayout.cornerRadius(for: CGSize(width: 330, height: 45)) == 9)
-        #expect(ScreenshotViewerLayout.cornerRadius(for: CGSize(width: 60, height: 600)) == 12)
-    }
-
-    @Test func peekUsesAnAspectFillCropAtSourceAndTheWholeImageAtRest() {
-        let source = CGRect(x: 319, y: 220, width: 56, height: 44)
-        for size in [CGSize(width: 354, height: 330), CGSize(width: 64, height: 580),
-                     CGSize(width: 350, height: 35)] {
-            let target = CGRect(origin: CGPoint(x: 24, y: 100), size: size)
-            for rect in [source, target, ScreenshotViewerLayout.dragged(target, translation: CGSize(width: -45, height: 70))] {
-                let transform = ScreenshotViewerLayout.transform(from: target, to: rect)
-                #expect(abs(transform.offset.width + target.midX - rect.midX) < 0.001)
-                #expect(abs(transform.offset.height + target.midY - rect.midY) < 0.001)
-                #expect(abs(transform.crop.width * transform.scale - rect.width) < 0.001)
-                #expect(abs(transform.crop.height * transform.scale - rect.height) < 0.001)
-                #expect(transform.crop.width <= size.width + 0.001 && transform.crop.height <= size.height + 0.001)
-                if rect == target { #expect(transform.scale == 1 && transform.crop == size) }
-            }
-        }
-    }
-
-    @Test func peekPreservesMarginsAspectAndRoomForSurroundingTasks() {
-        let phone = CGSize(width: 402, height: 778)
-        let wide = ScreenshotViewerLayout.fittedSize(CGSize(width: 900, height: 300), in: phone)
-        #expect(wide == CGSize(width: 354, height: 118))
-        for viewport in [phone, CGSize(width: 700, height: 380), CGSize(width: 330, height: 342)] {
-            for size in [CGSize(width: 1206, height: 2622), CGSize(width: 400, height: 3600),
-                         CGSize(width: 400, height: 400), CGSize(width: 2400, height: 1200)] {
-                let fit = ScreenshotViewerLayout.fittedSize(size, in: viewport)
-                #expect(fit.width <= viewport.width - 48 + 0.001)
-                #expect(fit.height <= viewport.height * 0.88 + 0.001)
-                #expect((viewport.width - fit.width) / 2 >= 71.99 || (viewport.height - fit.height) / 2 >= 71.99)
-                #expect(abs(fit.width / fit.height - size.width / size.height) < 0.00001)
-            }
-        }
-    }
-
-    @Test func extraTallShotsUseMoreSpaceAndEmptyLayoutsDoNotStartDecoding() {
+    @Test func normalShotsFitAndLongDocumentsUseReadingWidth() {
         let viewport = CGSize(width: 390, height: 700)
+        let wide = ScreenshotViewerLayout.fittedSize(CGSize(width: 900, height: 300), in: viewport)
+        #expect(wide == CGSize(width: 390, height: 130))
         let normal = ScreenshotViewerLayout.fittedSize(CGSize(width: 100, height: 215), in: viewport)
         let tall = ScreenshotViewerLayout.fittedSize(CGSize(width: 80, height: 300), in: viewport)
-        #expect(abs(normal.height - 490) < 0.001)
-        #expect(abs(tall.height - 616) < 0.001)
+        #expect(abs(normal.height - 700) < 0.001 && abs(normal.width * 2.15 - normal.height) < 0.001)
+        #expect(tall.width == 390 && tall.height == 1462.5)
         #expect(ScreenshotViewerLayout.fittedSize(.zero, in: viewport) == .zero)
         #expect(ScreenshotViewerLayout.fittedSize(viewport, in: .zero) == .zero)
     }
@@ -235,6 +261,38 @@ struct SharedScreenshotTests {
 
         let capture = try await ScreenshotCapture.read(IntentFile(fileURL: url, type: .jpeg))
         #expect(capture.image.width == 96 && capture.image.height == 144)
+    }
+
+    @Test func archivedScreenshotCanReopenAndDeleteOnlyInItsOwnSpace() async throws {
+        let schema = Schema(versionedSchema: TogetherSchemaV5.self)
+        let store = try ModelContainer(for: schema, configurations: ModelConfiguration(
+            schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        let repository = LocalItemRepository(container: store)
+        let service = DefaultTaskApplicationService(itemRepository: repository, syncCoordinator: NoOpSyncCoordinator(),
+                                                    reminderScheduler: MockReminderScheduler())
+        let space = UUID(), actor = UUID(), id = UUID()
+        let receipt = SharedScreenshot(id: id, date: .now, fields: ScreenshotFields(),
+                                       attachment: ScreenshotImage(image: Data([4, 5]), thumbnail: Data([6])))
+        _ = try await service.createTask(id: id, in: space, actorID: actor, draft: receipt.taskDraft())
+        let later = Date.now.addingTimeInterval(400 * 86_400)
+        for round in 0..<2 {
+            _ = try await service.toggleTaskCompletion(in: space, taskID: id, actorID: actor, referenceDate: .now)
+            _ = try await repository.archiveCompletedItemsIfNeeded(spaceID: space, referenceDate: later, autoArchiveDays: 30)
+            let archived = try await repository.fetchItem(itemID: id)
+            #expect(archived?.isArchived == true)
+            #expect(try ModelContext(store).fetchCount(FetchDescriptor<PersistentTaskScreenshot>()) == 1)
+            if round == 0 {
+                await #expect(throws: RepositoryError.self) {
+                    try await service.deleteTask(in: UUID(), taskID: id, actorID: actor)
+                }
+                let restored = try await service.toggleTaskCompletion(in: space, taskID: id, actorID: actor, referenceDate: .now)
+                #expect(!restored.isArchived && restored.completedAt == nil && restored.status == .inProgress)
+            }
+        }
+        try await service.deleteTask(in: space, taskID: id, actorID: actor)
+        #expect(try ModelContext(store).fetchCount(FetchDescriptor<PersistentTaskScreenshot>()) == 0)
+        let deleted = try await repository.fetchItem(itemID: id)
+        #expect(deleted == nil)
     }
 
     @Test func imageOnlyReceiptSurvivesReplayAndIsDeletedWithTask() async throws {

@@ -1,4 +1,3 @@
-import PhotosUI
 import SwiftData
 import SwiftUI
 
@@ -42,18 +41,13 @@ struct HomeRootContent: View {
     @State private var mascotSession = MascotPlaybackSession()
     @State private var isHomeMascotInteracting = false
     @State private var rootNavigationPath = NavigationPath()
-    @State private var activeOCRSourceSession: OCRSourceSheetSession?
-    @State private var pendingOCRReviewSession: OCRReviewSession?
-    @State private var isPresentingDirectOCRPhotoPicker = false
-    @State private var directOCRPhotoPickerSelection: [PhotosPickerItem] = []
-    @State private var directOCRProcessingTask: Task<Void, Never>?
-    @State private var directOCRProcessingSessionID: UUID?
-    @State private var directOCRViewModel: OCRImportViewModel?
-    @State private var isPresentingDirectOCRCamera = false
     @State private var taskCreationDestination: TaskCreationDestination?
     @State private var pendingCreatedTaskReveal: TaskCreationDestination?
     @State private var activeTaskDetailPresentation: TaskDetailPresentation?
     @State private var screenshotPeek: ScreenshotPeek?
+    @AppStorage("together.screenshots.filter") private var screenshotFilter = ScreenshotFilter.all
+    @State private var showsScreenshotHelp = false
+    @Namespace private var screenshotDetailTransition
     @State private var isWeeklyReviewMenuPresented = false
     @State private var weeklyReviewMenuSourceFrame: CGRect = .zero
     @AccessibilityFocusState private var weeklyReviewMenuFocus: HomeWeeklyReviewMenuFocus?
@@ -69,11 +63,6 @@ struct HomeRootContent: View {
     private var isHomeSurfaceVisible: Bool {
         rootNavigationPath.isEmpty
             && activeTaskDetailPresentation == nil
-            && activeOCRSourceSession == nil
-            && pendingOCRReviewSession == nil
-            && appContext.router.activeOCRReviewSession == nil
-            && isPresentingDirectOCRPhotoPicker == false
-            && isPresentingDirectOCRCamera == false
             && taskCreationDestination == nil
     }
 
@@ -87,8 +76,7 @@ struct HomeRootContent: View {
                 && !appContext.homeViewModel.isWeeklyCompletedSheetPresented
                 && appContext.homeViewModel.dateArrangementSession == nil
                 && !appContext.sessionStore.isAppLocked,
-            isProcessing: directOCRViewModel?.flowState == .processing,
-            hasOverdueTasks: displayedRootSurface != .routines
+            hasOverdueTasks: displayedRootSurface == .today
                 && appContext.homeViewModel.showsOverdueCapsule,
             isInteracting: isHomeMascotInteracting
         )
@@ -100,11 +88,11 @@ struct HomeRootContent: View {
 
     @ViewBuilder
     private var presentedRootContent: some View {
-        @Bindable var router = appContext.router
+        let router = appContext.router
 
         ZStack {
             NavigationStack(path: $rootNavigationPath) {
-                rootSurfaceView(router: router)
+                rootSurfaceView()
                     .modifier(ScreenshotPeekLayer(selection: $screenshotPeek))
                     .allowsHitTesting(activeTaskDetailPresentation == nil)
                     .toolbar {
@@ -114,7 +102,7 @@ struct HomeRootContent: View {
                         } else {
                             topToolbar(router: router)
                         }
-                        bottomToolbar(router: router)
+                        batchToolbar()
                     }
                     .toolbarBackground(.hidden, for: .navigationBar)
                     .navigationBarTitleDisplayMode(.inline)
@@ -142,54 +130,6 @@ struct HomeRootContent: View {
                 .zIndex(20)
         }
         .background(Color.clear)
-        .sheet(item: $activeOCRSourceSession, onDismiss: {
-            guard let pendingOCRReviewSession else { return }
-            router.activeOCRReviewSession = pendingOCRReviewSession
-            self.pendingOCRReviewSession = nil
-        }) { session in
-            OCRSourceSheet(
-                session: session,
-                onReviewReady: { completedSession in
-                    pendingOCRReviewSession = OCRReviewSession(
-                        viewModel: completedSession.viewModel,
-                        availableHeight: completedSession.availableHeight
-                    )
-                    activeOCRSourceSession = nil
-                },
-                onRetryCamera: {
-                    activeOCRSourceSession = nil
-                    isPresentingDirectOCRCamera = true
-                }
-            )
-        }
-        .sheet(item: $router.activeOCRReviewSession) { session in
-            OCRReviewSheet(
-                session: session,
-                appContext: appContext
-            )
-        }
-        .photosPicker(
-            isPresented: $isPresentingDirectOCRPhotoPicker,
-            selection: $directOCRPhotoPickerSelection,
-            maxSelectionCount: 6,
-            matching: .images,
-            preferredItemEncoding: .current
-        )
-        .onChange(of: directOCRPhotoPickerSelection) { _, newValue in
-            loadDirectOCRPhotos(from: newValue)
-        }
-        .fullScreenCover(isPresented: $isPresentingDirectOCRCamera) {
-            OCRNativeCameraPicker(
-                onCapture: { image in
-                    isPresentingDirectOCRCamera = false
-                    handleDirectOCRCapture(image)
-                },
-                onCancel: {
-                    isPresentingDirectOCRCamera = false
-                }
-            )
-            .ignoresSafeArea()
-        }
         .fullScreenCover(item: $activeTaskDetailPresentation, onDismiss: didDismissTaskDetail) { presentation in
             taskDetailView(presentation: presentation)
         }
@@ -204,9 +144,14 @@ struct HomeRootContent: View {
     }
 
     var body: some View {
-        @Bindable var router = appContext.router
+        let router = appContext.router
 
         presentedRootContent
+        .alert("如何添加截图", isPresented: $showsScreenshotHelp) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("截屏后点分享，选择「一二」并添加到今天。也可以在快捷指令中依次添加「截屏」和「截屏记待办」，裁切后确认保存。")
+        }
         .onChange(of: isHomeSurfaceVisible) { _, visible in
             if !visible { screenshotPeek = nil }
         }
@@ -249,6 +194,8 @@ struct HomeRootContent: View {
             if isLocked { invalidateUpdateAttention() }
         }
         .onChange(of: displayedRootSurface) { _, _ in
+            screenshotPeek = nil
+            isWeeklyReviewMenuPresented = false
             appContext.homeViewModel.cancelBatchSelection()
             invalidateUpdateAttention()
             isHomeMascotInteracting = false
@@ -283,19 +230,24 @@ struct HomeRootContent: View {
     }
 
     @ViewBuilder
-    private func rootSurfaceView(router: AppRouter) -> some View {
+    private func rootSurfaceView() -> some View {
         HomeView(
             viewModel: appContext.homeViewModel,
             routinesViewModel: appContext.routinesViewModel,
-            isRoutinesModePresented: displayedRootSurface == .routines,
+            screenshotFilter: screenshotFilter,
+            screenshotDetailTransition: screenshotDetailTransition,
             isRootSurfaceVisible: isHomeSurfaceVisible,
             isScreenshotPeekPresented: screenshotPeek != nil,
             isWeeklyReviewMenuPresented: $isWeeklyReviewMenuPresented,
             weeklyReviewMenuSourceFrame: $weeklyReviewMenuSourceFrame,
             weeklyReviewMenuFocus: $weeklyReviewMenuFocus,
-            onCreateTaskTapped: {
-                presentTaskCreation(domain: .todo)
+            onCreateTask: {
+                guard isHomeSurfaceVisible, screenshotPeek == nil, !isWeeklyReviewMenuPresented,
+                      !appContext.homeViewModel.isBatchSelecting else { return }
+                HomeInteractionFeedback.selection()
+                openComposer(displayedRootSurface.composer)
             },
+            taskCreationTransition: taskCreationTransition,
             taskDetailTransition: taskDetailTransition,
             onOpenTaskDetail: openTaskDetail,
             onCompletedHistoryTapped: { filter in
@@ -472,15 +424,8 @@ struct HomeRootContent: View {
 
     // MARK: - Navigation toolbars
 
-    private var homeControlVisibility: ScreenshotControlVisibility {
-        ScreenshotControlVisibility(peek: screenshotPeek)
-    }
-
     @ToolbarContentBuilder
     private func topToolbar(router: AppRouter) -> some ToolbarContent {
-        let showsModePicker = appContext.sessionStore.activeMode == .single
-        let isRoutinesModeActive = displayedRootSurface == .routines
-
         if displayedRootSurface == .today, appContext.homeViewModel.isBatchSelecting {
             ToolbarItem(placement: .topBarLeading) {
                 Button("取消") {
@@ -489,65 +434,41 @@ struct HomeRootContent: View {
                 .disabled(appContext.homeViewModel.isBatchProcessing)
                 .accessibilityIdentifier("together.batch-snooze.cancel")
             }
-        } else if displayedRootSurface == .today {
+        } else {
             ToolbarItem(placement: .topBarLeading) {
-                ScreenshotPeekCloseButton(selection: $screenshotPeek)
+                Text(displayedRootSurface.tabTitle)
+                    .font(.title.bold())
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .accessibilityAddTraits(.isHeader)
+                    .contentTransition(.opacity)
+                    .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.16), value: displayedRootSurface)
+                    .accessibilityIdentifier("together.home.title")
+                    .opacity(mascotSession.isShowingUpdateNotice ? 0 : 1)
+                    .accessibilityHidden(mascotSession.isShowingUpdateNotice || screenshotPeek != nil)
+                    .frame(minHeight: 44)
             }
         }
 
-        ToolbarItem(placement: .principal) {
-            ZStack {
-                if showsModePicker {
-                    if dynamicTypeSize.isAccessibilitySize {
-                        Menu {
-                            Picker("任务模式", selection: rootModeSelection(router: router)) {
-                                Text("待办").tag(RootSurface.today)
-                                Text("定期").tag(RootSurface.routines)
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(isRoutinesModeActive ? "定期" : "待办")
-                                Image(systemName: "chevron.down")
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .font(.headline)
-                            .foregroundStyle(AppTheme.colors.title)
+        if displayedRootSurface == .screenshots {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Picker("筛选", selection: $screenshotFilter) {
+                        ForEach(ScreenshotFilter.allCases, id: \.self) { filter in
+                            Text(filter.title).tag(filter)
                         }
-                        .accessibilityIdentifier("together.mode-picker")
-                        .accessibilityLabel("任务模式")
-                        .accessibilityValue(isRoutinesModeActive ? "定期任务" : "待办任务")
-                        .accessibilityHint("选择待办或定期模式")
-                    } else {
-                        HStack(spacing: 0) {
-                            rootModeButton(
-                                title: "待办",
-                                surface: .today,
-                                isSelected: isRoutinesModeActive == false,
-                                router: router
-                            )
-                            rootModeButton(
-                                title: "定期",
-                                surface: .routines,
-                                isSelected: isRoutinesModeActive,
-                                router: router
-                            )
-                        }
-                        .frame(width: 144, height: 44)
-                        .accessibilityIdentifier("together.mode-picker")
                     }
-                } else {
-                    Text("待办")
-                        .font(.headline)
-                        .foregroundStyle(AppTheme.colors.title)
-                        .accessibilityAddTraits(.isHeader)
+                    Button("如何添加截图", systemImage: "questionmark.circle") { showsScreenshotHelp = true }
+                } label: {
+                    Image(systemName: screenshotFilter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                        .frame(width: 44, height: 44)
                 }
+                .accessibilityLabel("筛选截图")
+                .accessibilityValue(screenshotFilter.title)
+                .opacity(mascotSession.isShowingUpdateNotice ? 0 : 1)
+                .disabled(mascotSession.isShowingUpdateNotice)
             }
-            .opacity(mascotSession.isShowingUpdateNotice ? 0 : 1)
-            .animation(.easeInOut(duration: 0.12), value: mascotSession.isShowingUpdateNotice)
-            .allowsHitTesting(!mascotSession.isShowingUpdateNotice)
-            .disabled(mascotSession.isShowingUpdateNotice)
-            .accessibilityHidden(mascotSession.isShowingUpdateNotice)
-            .modifier(homeControlVisibility)
         }
 
         ToolbarItem(placement: .topBarTrailing) {
@@ -567,12 +488,11 @@ struct HomeRootContent: View {
             .accessibilityLabel("打开个人页")
             .accessibilityHint("查看个人资料和设置")
             .accessibilityIdentifier("together.brand-mascot.profile")
-            .modifier(homeControlVisibility)
         }
     }
 
     @ToolbarContentBuilder
-    private func bottomToolbar(router: AppRouter) -> some ToolbarContent {
+    private func batchToolbar() -> some ToolbarContent {
         if displayedRootSurface == .today, appContext.homeViewModel.isBatchSelecting {
             ToolbarItem(placement: .bottomBar) {
                 Text("已选 \(appContext.homeViewModel.batchSelectedCount) 项")
@@ -625,100 +545,14 @@ struct HomeRootContent: View {
                 .accessibilityLabel("将已选 \(appContext.homeViewModel.batchSelectedCount) 项推迟到下个工作日")
                 .accessibilityIdentifier("together.batch-snooze.commit")
             }
-        } else {
-            ToolbarItem(placement: .bottomBar) {
-                Menu {
-                    Button(action: openDirectOCRCamera) {
-                        Label("相机", systemImage: "camera")
-                    }
-                    Button(action: openDirectOCRPhotoPicker) {
-                        Label("照片", systemImage: "photo.on.rectangle")
-                    }
-                    Button { openDirectOCRPaste(.pasteScreenshot) } label: {
-                        Label("粘贴截图", systemImage: "viewfinder")
-                    }
-                    Button { openDirectOCRPaste(.pasteText) } label: {
-                        Label("粘贴文字", systemImage: "doc.on.clipboard")
-                    }
-                } label: {
-                    Label("OCR 导入", systemImage: "doc.text.viewfinder")
-                        .labelStyle(.iconOnly)
-                }
-                .modifier(ScreenshotControlVisibility(peek: screenshotPeek, followsDrag: false))
-                .accessibilityIdentifier("together.bottom-toolbar.ocr")
-                .accessibilityHint("拍摄、选择照片或粘贴截图和文字生成草稿")
-            }
-            .sharedBackgroundVisibility(screenshotPeek?.expanded == true ? .hidden : .automatic)
-
-            ToolbarSpacer(.flexible, placement: .bottomBar)
-
-            ToolbarItem(placement: .bottomBar) {
-                Button {
-                    HomeInteractionFeedback.selection()
-                    openContextualComposer(router: router)
-                } label: {
-                    Label("新建", systemImage: "plus")
-                        .labelStyle(.iconOnly)
-                        .foregroundStyle(.white)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.black)
-                .matchedTransitionSource(
-                    id: TaskCreationTransitionSource.addButton,
-                    in: taskCreationTransition
-                )
-                .accessibilityIdentifier("together.bottom-toolbar.add")
-                .accessibilityHint("在当前视图下新建一项")
-                .modifier(ScreenshotControlVisibility(peek: screenshotPeek, followsDrag: false))
-            }
-            .sharedBackgroundVisibility(screenshotPeek?.expanded == true ? .hidden : .automatic)
         }
-    }
-
-    private func rootModeButton(
-        title: String,
-        surface: RootSurface,
-        isSelected: Bool,
-        router: AppRouter
-    ) -> some View {
-        Button {
-            selectRootSurface(surface, router: router)
-        } label: {
-            HomeModeSelectionLabel(
-                title: title,
-                isSelected: isSelected
-            )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(HomeModePlainButtonStyle())
-        .frame(width: 72, height: 44)
-        .accessibilityIdentifier("together.mode-picker.\(surface == .today ? "today" : "routines")")
-        .accessibilityLabel("\(title)任务")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityHint(isSelected ? "当前模式" : "切换到\(title)任务")
     }
 
     // MARK: - Surface routing
 
-    private var rootModeAnimation: Animation {
-        reduceMotion
-            ? .easeInOut(duration: 0.18)
-            : .spring(response: 0.38, dampingFraction: 0.88)
-    }
-
     private func openProfile(router: AppRouter) {
         guard router.isProfilePresented == false else { return }
         router.isProfilePresented = true
-    }
-
-    private func openContextualComposer(router: AppRouter) {
-        switch displayedRootSurface {
-        case .today:
-            presentTaskCreation(domain: .todo)
-        case .routines:
-            presentTaskCreation(domain: .periodic)
-        }
     }
 
     private func openTaskDetail(_ route: TaskDetailRoute) {
@@ -731,7 +565,7 @@ struct HomeRootContent: View {
         let didPrepare: Bool
         switch route {
         case .todo(let id):
-            guard appContext.homeViewModel.timelineEntry(for: id)?.isCompleted == false else { return }
+            guard appContext.homeViewModel.detailEntry(for: id)?.isCompleted == false else { return }
             appContext.homeViewModel.presentItemDetail(id)
             appContext.homeViewModel.markDetailForExpandedEditing()
             didPrepare = appContext.homeViewModel.selectedItemID == id
@@ -765,7 +599,7 @@ struct HomeRootContent: View {
             detail.navigationTransition(
                 .zoom(
                     sourceID: route,
-                    in: taskDetailTransition
+                    in: displayedRootSurface == .screenshots ? screenshotDetailTransition : taskDetailTransition
                 )
             )
         }
@@ -870,6 +704,10 @@ struct HomeRootContent: View {
         }
         let title = router.pendingComposerTitle
         router.clearComposerRequest()
+        openComposer(route, title: title)
+    }
+
+    private func openComposer(_ route: ComposerRoute, title: String? = nil) {
         switch route {
         case .newTask:
             presentTaskCreation(domain: .todo, title: title)
@@ -880,31 +718,20 @@ struct HomeRootContent: View {
 
     @ViewBuilder
     private func taskCreationView(destination: TaskCreationDestination) -> some View {
-        if reduceMotion {
-            TaskCreationView(
-                destination: destination,
-                homeViewModel: appContext.homeViewModel,
-                routinesViewModel: appContext.routinesViewModel,
-                mascot: mascotSession.editor(id: destination.id),
-                onCancel: { taskCreationDestination = nil },
-                onCreated: completeTaskCreation
+        let creation = TaskCreationView(
+            destination: destination,
+            homeViewModel: appContext.homeViewModel,
+            routinesViewModel: appContext.routinesViewModel,
+            mascot: mascotSession.editor(id: destination.id),
+            onCancel: { taskCreationDestination = nil },
+            onCreated: completeTaskCreation
+        )
+        if !reduceMotion {
+            creation.navigationTransition(
+                .zoom(sourceID: TaskCreationTransitionSource.addButton, in: taskCreationTransition)
             )
-            .navigationTransition(.automatic)
         } else {
-            TaskCreationView(
-                destination: destination,
-                homeViewModel: appContext.homeViewModel,
-                routinesViewModel: appContext.routinesViewModel,
-                mascot: mascotSession.editor(id: destination.id),
-                onCancel: { taskCreationDestination = nil },
-                onCreated: completeTaskCreation
-            )
-            .navigationTransition(
-                .zoom(
-                    sourceID: TaskCreationTransitionSource.addButton,
-                    in: taskCreationTransition
-                )
-            )
+            creation.navigationTransition(.automatic)
         }
     }
 
@@ -929,210 +756,10 @@ struct HomeRootContent: View {
         self.pendingCreatedTaskReveal = nil
         switch pendingCreatedTaskReveal {
         case .todo(let id):
+            appContext.router.currentSurface = .today
             appContext.homeViewModel.revealCommittedTaskCreation(id)
         case .periodic(let id):
             appContext.routinesViewModel.revealCommittedTaskCreation(id)
         }
-    }
-
-    private func openDirectOCRPhotoPicker() {
-        HomeInteractionFeedback.selection()
-        cancelDirectOCRProcessing()
-        directOCRPhotoPickerSelection = []
-        isPresentingDirectOCRPhotoPicker = true
-    }
-
-    private func openDirectOCRCamera() {
-        HomeInteractionFeedback.selection()
-        cancelDirectOCRProcessing()
-        isPresentingDirectOCRCamera = true
-    }
-
-    private func openDirectOCRPaste(_ source: OCRSourceKind) {
-        HomeInteractionFeedback.selection()
-        cancelDirectOCRProcessing()
-        activeOCRSourceSession = OCRSourceSheetSession(source: source)
-    }
-
-    private func handleDirectOCRCapture(_ image: UIImage) {
-        cancelDirectOCRProcessing()
-        let sessionID = UUID()
-        directOCRProcessingSessionID = sessionID
-        directOCRProcessingTask = Task { @MainActor in
-            defer { finishDirectOCRProcessing(sessionID: sessionID) }
-            guard isCurrentOCRProcessingSession(sessionID) else { return }
-            let viewModel = OCRImportViewModel()
-            directOCRViewModel = viewModel
-            await viewModel.processImages([image])
-            guard isCurrentOCRProcessingSession(sessionID) else { return }
-            presentDirectOCRResult(viewModel)
-        }
-    }
-
-    private func loadDirectOCRPhotos(from items: [PhotosPickerItem]) {
-        guard items.isEmpty == false else { return }
-        directOCRPhotoPickerSelection = []
-        cancelDirectOCRProcessing()
-        let sessionID = UUID()
-        directOCRProcessingSessionID = sessionID
-        directOCRProcessingTask = Task { @MainActor in
-            defer { finishDirectOCRProcessing(sessionID: sessionID) }
-            var images: [UIImage] = []
-            for item in items {
-                guard isCurrentOCRProcessingSession(sessionID) else { return }
-                let data = try? await item.loadTransferable(type: Data.self)
-                guard isCurrentOCRProcessingSession(sessionID) else { return }
-                if let data, let image = UIImage(data: data) {
-                    images.append(image)
-                }
-            }
-            guard images.isEmpty == false else { return }
-            let viewModel = OCRImportViewModel()
-            directOCRViewModel = viewModel
-            await viewModel.processImages(images)
-            guard isCurrentOCRProcessingSession(sessionID) else { return }
-            presentDirectOCRResult(viewModel)
-        }
-    }
-
-    private func isCurrentOCRProcessingSession(_ sessionID: UUID) -> Bool {
-        !Task.isCancelled && directOCRProcessingSessionID == sessionID
-    }
-
-    private func cancelDirectOCRProcessing() {
-        directOCRProcessingTask?.cancel()
-        directOCRProcessingSessionID = nil
-        directOCRProcessingTask = nil
-        directOCRViewModel = nil
-        refreshHomeMascotContext()
-    }
-
-    private func finishDirectOCRProcessing(sessionID: UUID) {
-        guard directOCRProcessingSessionID == sessionID else { return }
-        directOCRProcessingSessionID = nil
-        directOCRProcessingTask = nil
-        directOCRViewModel = nil
-        refreshHomeMascotContext()
-    }
-
-    private func presentDirectOCRResult(_ viewModel: OCRImportViewModel) {
-        switch viewModel.flowState {
-        case .review:
-            appContext.router.activeOCRReviewSession = OCRReviewSession(
-                viewModel: viewModel,
-                availableHeight: OCRWindowMetrics.availableHeight
-            )
-        case .failed:
-            activeOCRSourceSession = OCRSourceSheetSession(viewModel: viewModel)
-        default:
-            break
-        }
-    }
-
-    private func rootModeSelection(router: AppRouter) -> Binding<RootSurface> {
-        Binding(
-            get: {
-                displayedRootSurface == .routines ? .routines : .today
-            },
-            set: { surface in
-                selectRootSurface(surface, router: router)
-            }
-        )
-    }
-
-    private func selectRootSurface(_ surface: RootSurface, router: AppRouter) {
-        guard router.isProfilePresented == false else { return }
-        guard router.activeComposer == nil else { return }
-        guard surface == .today || surface == .routines else { return }
-        guard router.currentSurface != surface else { return }
-
-        HomeInteractionFeedback.selection()
-        recordHomeMascotActivity()
-
-        withAnimation(rootModeAnimation) {
-            router.currentSurface = surface
-        }
-    }
-
-}
-
-private struct HomeModeSelectionLabel: View {
-    let title: String
-    let isSelected: Bool
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private enum Metrics {
-        static let inactiveFontSize: CGFloat = 17
-        static let activeFontSize: CGFloat = 21.5
-        static let transitionDuration = 0.26
-
-        static let inactiveHiddenScale = activeFontSize / inactiveFontSize
-        static let activeHiddenScale = inactiveFontSize / activeFontSize
-    }
-
-    var body: some View {
-        ZStack {
-            Text(title)
-                .font(
-                    AppTheme.typography.scaled(
-                        Metrics.inactiveFontSize,
-                        weight: .regular,
-                        relativeTo: .headline
-                    )
-                )
-                .foregroundStyle(AppTheme.colors.textTertiary)
-                .scaleEffect(inactiveScale)
-                .opacity(isSelected ? 0 : 1)
-
-            Text(title)
-                .font(
-                    AppTheme.typography.scaled(
-                        Metrics.activeFontSize,
-                        weight: .bold,
-                        relativeTo: .headline
-                    )
-                )
-                .foregroundStyle(AppTheme.colors.title)
-                .scaleEffect(activeScale)
-                .opacity(isSelected ? 1 : 0)
-        }
-        .animation(selectionAnimation, value: isSelected)
-    }
-
-    private var inactiveScale: CGFloat {
-        guard reduceMotion == false else { return 1 }
-        return isSelected ? Metrics.inactiveHiddenScale : 1
-    }
-
-    private var activeScale: CGFloat {
-        guard reduceMotion == false else { return 1 }
-        return isSelected ? 1 : Metrics.activeHiddenScale
-    }
-
-    private var selectionAnimation: Animation {
-        reduceMotion
-            ? .easeInOut(duration: 0.16)
-            : .smooth(duration: Metrics.transitionDuration, extraBounce: 0)
-    }
-}
-
-private struct HomeModePlainButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.94 : 1))
-            .opacity(configuration.isPressed ? 0.82 : 1)
-            .animation(pressAnimation(isPressed: configuration.isPressed), value: configuration.isPressed)
-    }
-
-    private func pressAnimation(isPressed: Bool) -> Animation {
-        if reduceMotion {
-            return .easeOut(duration: 0.08)
-        }
-        return isPressed
-            ? .easeOut(duration: 0.09)
-            : .smooth(duration: 0.18, extraBounce: 0)
     }
 }

@@ -46,7 +46,7 @@ struct ProfileGroupedDivider: View {
 struct ProfileFlatDestinationRow: View {
     let title: String
     let subtitle: String?
-    let systemImage: String?
+    let icon: ProfileIcon
     var titleColor: Color = AppTheme.colors.title
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -54,12 +54,12 @@ struct ProfileFlatDestinationRow: View {
     init(
         title: String,
         subtitle: String? = nil,
-        systemImage: String? = nil,
+        icon: ProfileIcon,
         titleColor: Color = AppTheme.colors.title
     ) {
         self.title = title
         self.subtitle = subtitle
-        self.systemImage = systemImage
+        self.icon = icon
         self.titleColor = titleColor
     }
 
@@ -68,7 +68,7 @@ struct ProfileFlatDestinationRow: View {
             alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center,
             spacing: AppTheme.hierarchy.spacing.component
         ) {
-            rowIcon
+            icon.foregroundStyle(titleColor)
 
             ProfileFlatRowLabel(
                 title: title,
@@ -86,27 +86,17 @@ struct ProfileFlatDestinationRow: View {
         .frame(maxWidth: .infinity, minHeight: 52)
         .contentShape(Rectangle())
     }
-
-    @ViewBuilder
-    private var rowIcon: some View {
-        if let systemImage {
-            Image(systemName: systemImage)
-                .font(AppTheme.typography.sized(17, weight: .medium))
-                .foregroundStyle(AppTheme.colors.profileAccent)
-                .frame(width: ProfileFlatRowMetrics.iconSide, height: ProfileFlatRowMetrics.iconSide)
-                .accessibilityHidden(true)
-        }
-    }
 }
 
 struct ProfileFlatValueRow: View {
     let title: String
     let value: String
-    let systemImage: String
+    let icon: ProfileIcon
     var trailingSymbol: String = "chevron.right"
     var titleColor: Color = AppTheme.colors.title
-    var rotatesSystemImage = false
+    var rotatesIcon = false
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -114,12 +104,16 @@ struct ProfileFlatValueRow: View {
             alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center,
             spacing: AppTheme.hierarchy.spacing.component
         ) {
-            Image(systemName: systemImage)
-                .font(AppTheme.typography.sized(17, weight: .medium))
-                .foregroundStyle(titleColor.opacity(0.66))
-                .symbolEffect(.rotate.clockwise, isActive: rotatesSystemImage)
-                .frame(width: ProfileFlatRowMetrics.iconSide, height: ProfileFlatRowMetrics.iconSide)
-                .accessibilityHidden(true)
+            if rotatesIcon && !reduceMotion {
+                KeyframeAnimator(initialValue: 0.0, repeating: true) { angle in
+                    icon.foregroundStyle(titleColor).rotationEffect(.degrees(angle))
+                } keyframes: { _ in
+                    MoveKeyframe(0)
+                    LinearKeyframe(360, duration: 1)
+                }
+            } else {
+                icon.foregroundStyle(titleColor)
+            }
 
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: AppTheme.hierarchy.spacing.inline) {
@@ -169,7 +163,7 @@ struct ProfileFlatValueRow: View {
 struct ProfileFlatToggleRow<Accessory: View>: View {
     let title: String
     let subtitle: String?
-    let systemImage: String?
+    let icon: ProfileIcon
     @ViewBuilder let accessory: Accessory
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -177,12 +171,12 @@ struct ProfileFlatToggleRow<Accessory: View>: View {
     init(
         title: String,
         subtitle: String? = nil,
-        systemImage: String? = nil,
+        icon: ProfileIcon,
         @ViewBuilder accessory: () -> Accessory
     ) {
         self.title = title
         self.subtitle = subtitle
-        self.systemImage = systemImage
+        self.icon = icon
         self.accessory = accessory()
     }
 
@@ -190,7 +184,7 @@ struct ProfileFlatToggleRow<Accessory: View>: View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
                 HStack(alignment: .top, spacing: AppTheme.hierarchy.spacing.component) {
-                    rowIcon
+                    icon.foregroundStyle(AppTheme.colors.title)
 
                     VStack(alignment: .leading, spacing: AppTheme.hierarchy.spacing.related) {
                         rowLabel
@@ -204,7 +198,7 @@ struct ProfileFlatToggleRow<Accessory: View>: View {
                 }
             } else {
                 HStack(spacing: AppTheme.hierarchy.spacing.component) {
-                    rowIcon
+                    icon.foregroundStyle(AppTheme.colors.title)
                     rowLabel
                     Spacer(minLength: AppTheme.hierarchy.spacing.related)
                     tintedAccessory
@@ -212,17 +206,6 @@ struct ProfileFlatToggleRow<Accessory: View>: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: 52)
-    }
-
-    @ViewBuilder
-    private var rowIcon: some View {
-        if let systemImage {
-            Image(systemName: systemImage)
-                .font(AppTheme.typography.sized(17, weight: .medium))
-                .foregroundStyle(AppTheme.colors.profileAccent)
-                .frame(width: ProfileFlatRowMetrics.iconSide, height: ProfileFlatRowMetrics.iconSide)
-                .accessibilityHidden(true)
-        }
     }
 
     private var rowLabel: some View {
@@ -238,7 +221,7 @@ struct ProfileFlatToggleRow<Accessory: View>: View {
 struct ProfileFlatOptionRow<MenuContent: View>: View {
     let title: String
     let value: String
-    let systemImage: String?
+    let icon: ProfileIcon
     @ViewBuilder let menuContent: MenuContent
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -246,12 +229,12 @@ struct ProfileFlatOptionRow<MenuContent: View>: View {
     init(
         title: String,
         value: String,
-        systemImage: String? = nil,
+        icon: ProfileIcon,
         @ViewBuilder menuContent: () -> MenuContent
     ) {
         self.title = title
         self.value = value
-        self.systemImage = systemImage
+        self.icon = icon
         self.menuContent = menuContent()
     }
 
@@ -259,7 +242,7 @@ struct ProfileFlatOptionRow<MenuContent: View>: View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
                 HStack(alignment: .top, spacing: AppTheme.hierarchy.spacing.component) {
-                    rowIcon
+                    icon.foregroundStyle(AppTheme.colors.title)
 
                     VStack(alignment: .leading, spacing: AppTheme.hierarchy.spacing.inline) {
                         titleText
@@ -270,7 +253,7 @@ struct ProfileFlatOptionRow<MenuContent: View>: View {
                 }
             } else {
                 HStack(spacing: AppTheme.hierarchy.spacing.component) {
-                    rowIcon
+                    icon.foregroundStyle(AppTheme.colors.title)
                     titleText
                     Spacer(minLength: AppTheme.hierarchy.spacing.related)
                     menuButton
@@ -278,17 +261,6 @@ struct ProfileFlatOptionRow<MenuContent: View>: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: 52)
-    }
-
-    @ViewBuilder
-    private var rowIcon: some View {
-        if let systemImage {
-            Image(systemName: systemImage)
-                .font(AppTheme.typography.sized(17, weight: .medium))
-                .foregroundStyle(AppTheme.colors.profileAccent)
-                .frame(width: ProfileFlatRowMetrics.iconSide, height: ProfileFlatRowMetrics.iconSide)
-                .accessibilityHidden(true)
-        }
     }
 
     private var titleText: some View {

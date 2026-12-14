@@ -10,7 +10,7 @@ struct ProfileSyncRecoveryView: View {
                     ProfileFlatValueRow(
                         title: "状态",
                         value: viewModel.iCloudStatusSummary,
-                        systemImage: "icloud",
+                        icon: .cloud,
                         trailingSymbol: ""
                     )
 
@@ -23,9 +23,9 @@ struct ProfileSyncRecoveryView: View {
                         ProfileFlatValueRow(
                             title: viewModel.isCheckingICloudStatus ? "正在检查 iCloud 状态" : "检查 iCloud 状态",
                             value: "",
-                            systemImage: "arrow.clockwise",
+                            icon: .refresh,
                             trailingSymbol: "",
-                            rotatesSystemImage: viewModel.isCheckingICloudStatus
+                            rotatesIcon: viewModel.isCheckingICloudStatus
                         )
                     }
                     .buttonStyle(.plain)

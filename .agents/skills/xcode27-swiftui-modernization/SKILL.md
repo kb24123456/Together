@@ -1,19 +1,11 @@
 ---
 name: xcode27-swiftui-modernization
-description: Apply WWDC26 / Xcode 27 / iOS 27 SwiftUI guidance in the Together app. Use when working on SwiftUI UI, animation, Liquid Glass, toolbar behavior, ScrollView or List rows, swipe actions, drag and drop, reordering, AsyncImage, UIKit/AppKit interop, preview/build/test workflows, or when the user asks about latest Apple SwiftUI/Xcode capabilities.
+description: Use for Together SwiftUI migrations or behavior and availability questions specific to iOS 27 or Xcode 27. Skip routine edits and standard builds or tests.
 ---
 
 # Xcode 27 SwiftUI Modernization
 
-Use this skill before changing Together SwiftUI code when the work touches UI structure, row identity, animation, list behavior, toolbars, image loading, Liquid Glass, UIKit interop, or Xcode 27 verification.
-
-## Workflow
-
-1. Read `references/wwdc26-xcode27-swiftui.md` for the relevant topic.
-2. Verify current code before applying the guidance; do not assume existing architecture matches the latest APIs.
-3. Prefer Apple native SwiftUI APIs and project design guidelines over custom interaction code.
-4. Keep behavior testable: ViewModel state and data decisions stay outside Views; Views own only local visual state.
-5. Validate with the narrowest useful checks, then build or test with Xcode 27 when the change affects compile-time or runtime UI behavior.
+Read the relevant section of `references/wwdc26-xcode27-swiftui.md`. Check the affected target and deployment settings before adopting an API. Follow the project’s design and device constraints.
 
 ## Default Decisions
 

@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// Static artwork: the island always uses the light sphere against its black host.
+/// The island always uses the light sphere against its black host.
 /// Colors mirror MascotPalette without linking the extension to the Rive runtime.
 struct TaskFollowMascotView: View {
     let colorScheme: ColorScheme
     var isMuted = false
+    var eyeOpenness: CGFloat = 1
 
     var body: some View {
         ZStack {
@@ -21,6 +22,8 @@ struct TaskFollowMascotView: View {
 
             TaskFollowMascotEyes()
                 .fill(colorScheme == .dark && !isMuted ? Color(white: 27.0 / 255) : .white)
+                // Pivot at the eyes' projected center, above the sphere's equator.
+                .scaleEffect(y: eyeOpenness, anchor: UnitPoint(x: 0.5, y: 0.36))
         }
         .aspectRatio(1, contentMode: .fit)
     }

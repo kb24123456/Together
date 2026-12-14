@@ -7,7 +7,9 @@ struct ScreenshotCaptureView: View {
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.scenePhase) private var scenePhase
     @State private var draft = ScreenshotCaptureDraft()
+    @State private var didSignalReady = false
     @State private var isDragging = false
     @State private var isSaving = false
     @State private var showsSaveError = false
@@ -36,7 +38,7 @@ struct ScreenshotCaptureView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消", systemImage: "xmark", action: finish)
+                    Button("取消", systemImage: "xmark", action: cancel)
                         .labelStyle(.iconOnly)
                 }
                 if draft.selection != ScreenshotCrop.full {
@@ -67,7 +69,16 @@ struct ScreenshotCaptureView: View {
         }
         .disabled(isSaving)
         .interactiveDismissDisabled(isSaving)
-        .accessibilityAction(.escape) { if !isSaving { finish() } }
+        .accessibilityAction(.escape, cancel)
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            guard phase == .active, !didSignalReady else { return }
+            didSignalReady = true
+            HomeInteractionFeedback.soft()
+        }
+        // Only committed crop changes (including Reset and VoiceOver) produce a tick.
+        .sensoryFeedback(.selection, trigger: draft.selection)
+        .sensoryFeedback(.selection, trigger: editingTitle) { _, focused in focused }
+        .sensoryFeedback(.error, trigger: showsSaveError) { _, shown in shown }
         // A recognition result can change the height of the notes and move the crop handles.
         .task(id: isDragging ? nil : draft.selection) { [selection = draft.selection] in
             guard !isDragging, draft.suggestion == nil else { return }
@@ -132,6 +143,7 @@ struct ScreenshotCaptureView: View {
             .contentShape(Rectangle())
             .onTapGesture { editingTitle = true }
             Button {
+                HomeInteractionFeedback.selection()
                 editingTitle = false
                 let now = Date.now
                 pickerSeed = ExistingTaskScheduleEditorPolicy.roundedTime(draft.fields.time ?? now, on: now)
@@ -161,6 +173,12 @@ struct ScreenshotCaptureView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 32))
     }
 
+    private func cancel() {
+        guard !isSaving else { return }
+        HomeInteractionFeedback.selection()
+        finish()
+    }
+
     private func save() {
         guard !isSaving, !isDragging, !title.isEmpty else { return }
         guard let cropped = capture.cropped(to: draft.selection) else {
@@ -176,6 +194,7 @@ struct ScreenshotCaptureView: View {
             do {
                 let attachment = try await ScreenshotCapture.attachment(from: cropped)
                 try await saveScreenshot(SharedScreenshot(id: capture.id, date: date, fields: fields, attachment: attachment))
+                HomeInteractionFeedback.completion()
                 finish()
                 AccessibilityNotification.Announcement("已添加到今天").post()
             } catch {

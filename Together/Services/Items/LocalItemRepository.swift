@@ -242,7 +242,7 @@ actor LocalItemRepository: ItemRepositoryProtocol {
 
     func fetchItem(itemID: UUID) async throws -> Item? {
         let context = ModelContext(container)
-        guard let record = try fetchRecord(itemID: itemID, context: context) else { return nil }
+        guard let record = try fetchRecord(itemID: itemID, context: context), !record.isLocallyDeleted else { return nil }
         return try hydratedItem(from: record, context: context)
     }
 

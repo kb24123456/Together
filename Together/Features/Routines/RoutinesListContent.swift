@@ -9,6 +9,23 @@ enum HomeModeTaskTransitionTiming {
 
     private static let tailHalfDistance = 8.0
 
+    static func animation(
+        index: Int,
+        elementCount: Int,
+        isPresented: Bool,
+        reduceMotion: Bool
+    ) -> Animation {
+        let delay = HomeModeTaskTransitionTiming.delay(
+            for: index,
+            taskCount: elementCount,
+            isPresented: isPresented,
+            reduceMotion: reduceMotion
+        )
+        return reduceMotion
+            ? .easeInOut(duration: 0.18)
+            : .linear(duration: HomeModeTaskTransitionTiming.rowDuration).delay(delay)
+    }
+
     static func delay(
         for index: Int,
         taskCount: Int,
@@ -37,19 +54,6 @@ enum HomeModeTaskTransitionTiming {
         return linearEndDelay
             + (maximumCascadeDelay - linearEndDelay) * tailProgress
     }
-}
-
-struct HomeModeTaskRevealKey: Hashable {
-    let isPresented: Bool
-    let reduceMotion: Bool
-    let isContentReady: Bool
-}
-
-struct RoutineCycleTaskRevealKey: Hashable {
-    let cycle: PeriodicCycle
-    let isPresented: Bool
-    let reduceMotion: Bool
-    let isContentReady: Bool
 }
 
 struct HomeModeTaskWaveModifier: AnimatableModifier {
@@ -98,10 +102,7 @@ struct RoutinesListContent: View {
     @Environment(AppContext.self) private var appContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var cycleIndicatorNamespace
-    @State private var modePeriodHeaderPresented = false
-    @State private var modeTaskRowsPresented = false
-    @State private var revealedTaskCycle: PeriodicCycle?
-    @State private var taskWaveLeadingElementCount = 1
+    @State private var cycleAwaitingReveal: PeriodicCycle?
     @State private var deletingTaskIDs: Set<UUID> = []
 
     private let rowHorizontalInset: CGFloat = AppTheme.spacing.xl
@@ -120,6 +121,10 @@ struct RoutinesListContent: View {
     var body: some View {
         ScrollViewReader { scrollProxy in
             taskScrollView(scrollProxy: scrollProxy)
+                .onChange(of: appContext.router.scrollToTopRevision) { _, _ in
+                    guard isPresented else { return }
+                    withAnimation(reduceMotion ? nil : .smooth) { scrollProxy.scrollTo(listTopAnchor, anchor: .top) }
+                }
                 .onChange(of: viewModel.selectedCycle) { _, cycle in
                     appContext.router.pendingPeriodicCycle = cycle
                     var transaction = Transaction()
@@ -145,33 +150,14 @@ struct RoutinesListContent: View {
             appContext.router.pendingPeriodicCycle = viewModel.selectedCycle
             selectPendingRouterCycleIfNeeded()
         }
-        .task(
-            id: HomeModeTaskRevealKey(
-                isPresented: isPresented,
-                reduceMotion: reduceMotion,
-                isContentReady: true
-            )
-        ) {
-            await updateModePeriodHeaderPresentation()
-        }
-        .task(
-            id: HomeModeTaskRevealKey(
-                isPresented: isPresented,
-                reduceMotion: reduceMotion,
-                isContentReady: isModeTaskContentReady
-            )
-        ) {
-            await updateModeTaskRowsPresentation()
-        }
-        .task(
-            id: RoutineCycleTaskRevealKey(
-                cycle: displayedCycle,
-                isPresented: isPresented,
-                reduceMotion: reduceMotion,
-                isContentReady: isModeTaskContentReady
-            )
-        ) {
-            await updateCycleTaskRowsPresentation()
+        .task(id: cycleAwaitingReveal) {
+            guard let cycle = cycleAwaitingReveal else { return }
+            if !reduceMotion {
+                do { try await Task.sleep(for: HomeModeTaskTransitionTiming.revealDelay) }
+                catch { return }
+            }
+            guard !Task.isCancelled, cycleAwaitingReveal == cycle else { return }
+            cycleAwaitingReveal = nil
         }
         .task(id: viewModel.nextDeferredTaskResumeDate) {
             await refreshWhenNextDeferredTaskResumes()
@@ -181,6 +167,7 @@ struct RoutinesListContent: View {
             viewModel.clearTemporaryCycleIfNeeded()
         }
         .onDisappear {
+            cycleAwaitingReveal = nil
             viewModel.clearTemporaryCycleIfNeeded()
         }
     }
@@ -196,9 +183,6 @@ struct RoutinesListContent: View {
         .padding(.top, contentTopPadding + AppTheme.hierarchy.spacing.related)
         .padding(.bottom, AppTheme.hierarchy.spacing.component)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .offset(y: reduceMotion ? 0 : (isPresented ? 0 : 10))
-        .opacity(isPresented ? 1 : 0)
-        .animation(modeHeaderAnimation, value: isPresented)
     }
 
     private var cycleRail: some View {
@@ -217,8 +201,7 @@ struct RoutinesListContent: View {
     private func cycleButton(_ cycle: PeriodicCycle) -> some View {
         let isSelected = displayedCycle == cycle
         return Button {
-            HomeInteractionFeedback.selection()
-            withAnimation(cycleAnimation) {
+            changeCycle {
                 viewModel.selectCycle(cycle)
             }
         } label: {
@@ -272,9 +255,20 @@ struct RoutinesListContent: View {
     }
 
     private func updateCycleVisibility(_ cycle: PeriodicCycle, isVisible: Bool) {
-        HomeInteractionFeedback.selection()
-        withAnimation(cycleAnimation) {
+        changeCycle {
             viewModel.setCycle(cycle, isVisible: isVisible)
+        }
+    }
+
+    // Restoring a tab or resolving a routed cycle should never replay the row cascade.
+    private func changeCycle(_ update: () -> Void) {
+        HomeInteractionFeedback.selection()
+        let previous = displayedCycle
+        withAnimation(cycleAnimation) {
+            update()
+            if previous != displayedCycle {
+                cycleAwaitingReveal = displayedCycle
+            }
         }
     }
 
@@ -296,15 +290,6 @@ struct RoutinesListContent: View {
                 .font(AppTheme.typography.hierarchy(.supporting, weight: .semibold))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .homeModeTaskWave(progress: modePeriodHeaderPresented ? 1 : 0)
-            .animation(
-                taskWaveAnimation(
-                    index: 0,
-                    elementCount: max(currentTasks.count + 1, 1),
-                    isPresented: modePeriodHeaderPresented
-                ),
-                value: modePeriodHeaderPresented
-            )
 
             Gauge(value: summary.completionProgress, in: 0...1) {
                 Text("完成进度")
@@ -525,10 +510,11 @@ struct RoutinesListContent: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .homeModeTaskWave(progress: taskRowsPresented ? 1 : 0)
         .animation(
-            taskWaveAnimation(
-                index: index + taskWaveLeadingElementCount,
-                elementCount: taskCount + taskWaveLeadingElementCount,
-                isPresented: taskRowsPresented
+            HomeModeTaskTransitionTiming.animation(
+                index: index,
+                elementCount: taskCount,
+                isPresented: taskRowsPresented,
+                reduceMotion: reduceMotion
             ),
             value: taskRowsPresented
         )
@@ -742,101 +728,9 @@ struct RoutinesListContent: View {
         )
     }
 
-    private var modeHeaderAnimation: Animation {
-        reduceMotion
-            ? .easeInOut(duration: 0.18)
-            : .smooth(duration: 0.32, extraBounce: 0).delay(isPresented ? 0.04 : 0)
-    }
-
-    private func taskWaveAnimation(
-        index: Int,
-        elementCount: Int,
-        isPresented: Bool
-    ) -> Animation {
-        let delay = HomeModeTaskTransitionTiming.delay(
-            for: index,
-            taskCount: elementCount,
-            isPresented: isPresented,
-            reduceMotion: reduceMotion
-        )
-        return reduceMotion
-            ? .easeInOut(duration: 0.18)
-            : .linear(duration: HomeModeTaskTransitionTiming.rowDuration).delay(delay)
-    }
-
-    private func updateModePeriodHeaderPresentation() async {
-        guard isPresented else {
-            modePeriodHeaderPresented = false
-            return
-        }
-        guard reduceMotion == false else {
-            modePeriodHeaderPresented = true
-            return
-        }
-
-        modePeriodHeaderPresented = false
-        try? await Task.sleep(for: HomeModeTaskTransitionTiming.revealDelay)
-        guard Task.isCancelled == false else { return }
-        modePeriodHeaderPresented = true
-    }
-
-    private func updateModeTaskRowsPresentation() async {
-        guard isPresented else {
-            modeTaskRowsPresented = false
-            return
-        }
-        guard isModeTaskContentReady else {
-            modeTaskRowsPresented = false
-            return
-        }
-        guard reduceMotion == false else {
-            taskWaveLeadingElementCount = 1
-            modeTaskRowsPresented = true
-            return
-        }
-
-        taskWaveLeadingElementCount = 1
-        modeTaskRowsPresented = false
-        try? await Task.sleep(for: HomeModeTaskTransitionTiming.revealDelay)
-        guard Task.isCancelled == false else { return }
-        modeTaskRowsPresented = true
-    }
-
-    private func updateCycleTaskRowsPresentation() async {
-        guard isPresented, isModeTaskContentReady else {
-            revealedTaskCycle = nil
-            return
-        }
-        guard modeTaskRowsPresented else {
-            revealedTaskCycle = displayedCycle
-            return
-        }
-        guard reduceMotion == false else {
-            revealedTaskCycle = displayedCycle
-            return
-        }
-
-        let targetCycle = displayedCycle
-        taskWaveLeadingElementCount = 0
-        revealedTaskCycle = nil
-        try? await Task.sleep(for: HomeModeTaskTransitionTiming.revealDelay)
-        guard Task.isCancelled == false, displayedCycle == targetCycle else { return }
-        revealedTaskCycle = targetCycle
-    }
-
     private var taskRowsPresented: Bool {
-        modeTaskRowsPresented && revealedTaskCycle == displayedCycle
+        cycleAwaitingReveal != displayedCycle
     }
-
-    private var isModeTaskContentReady: Bool {
-        switch viewModel.taskStreamPresentation {
-        case .loading:
-            false
-        case .failure, .allEmpty, .cycleEmpty, .content:
-            true
-        }
-    }
-
 }
 
 private struct RoutineSwipeActionsModifier: ViewModifier {

@@ -1129,6 +1129,9 @@ struct PeriodicTaskAttributeFooter: View {
             transitionSource: .periodicTargetDay,
             accessibilityLabel: "目标日，当前为\(PeriodicTaskAttributeText.targetDayTitle(cycle: cycle, rule: rule))"
         )
+        .taskAttributeClearMenu("清除目标日", isEnabled: cycle != .daily && rule?.hasTargetDay == true) {
+            viewModel.clearDraftTargetDay()
+        }
         attributeButton(
             title: PeriodicTaskAttributeText.targetTimeTitle(rule: rule),
             systemImage: "clock",
@@ -1139,6 +1142,9 @@ struct PeriodicTaskAttributeFooter: View {
             iconEffect: .rotate,
             iconEffectTrigger: timeIconEffectTrigger
         )
+        .taskAttributeClearMenu("清除时间", isEnabled: rule?.hasTargetTime == true) {
+            viewModel.clearDraftTargetTime()
+        }
         attributeButton(
             title: PeriodicTaskAttributeText.reminderTitle(rule: rule),
             systemImage: "bell",
@@ -1149,6 +1155,9 @@ struct PeriodicTaskAttributeFooter: View {
             iconEffect: .wiggle,
             iconEffectTrigger: reminderIconEffectTrigger
         )
+        .taskAttributeClearMenu("清除提醒", isEnabled: rule?.hasReminder == true) {
+            viewModel.updateDraftReminder(leadMinutes: nil)
+        }
     }
 
     private func attributeButton(

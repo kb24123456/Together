@@ -44,7 +44,7 @@
 - 列表与滚动场景避免 `AnyView`。
 - SwiftUI 中避免直接使用 UIKit 颜色。
 - 只要实现自定义动画，必须由单一交互会话和显式状态驱动。已有任务详情不再使用列表内关键帧 Morph；来源内容与详情 route 必须共享稳定任务 UUID，由根级 `fullScreenCover` 的 `.matchedTransitionSource` / `.navigationTransition(.zoom)` 负责页面连续性。matched source 只挂在任务行内标题、可见备注和属性摘要的真实内容栈，外层全宽行继续负责布局、命中与 Swipe；不得复制来源内容、测量逐帧 frame、叠加列表景深或自定义 viewport 驱动。
-- 动画关键路径禁止同步保存、重查询、重排序或无关重布局。详情与创建的 `.zoom` 只负责视图层级连续性，不承载持久化阶段；保存成功后才关闭页面，失败保留当前编辑会话。转场和列表显现均不得引入键盘 / 滚动坐标监听或逐帧 Observation 写入。
+- 动画关键路径禁止同步保存、重查询、重排序或无关重布局。详情与创建的系统转场只负责视图层级连续性，不承载持久化阶段；保存成功后才关闭页面，失败保留当前编辑会话。转场和列表显现均不得引入键盘 / 滚动坐标监听或逐帧 Observation 写入。
 - 动画技术按效果、稳定性、帧率与可中断性选择，可使用 SwiftUI、UIKit 或 Core Animation。当前任务详情优先保持系统全屏模态与单一 SwiftUI 页面所有权；只有真机 Instruments 证明明确热点需要处理时才做局部优化，不能为技术偏好复制 SwiftUI 文本、控件或任务身份。
 - 首页环境粒子使用单个根级 stitchable Metal `colorEffect`，待办 / 定期切换不得创建第二实例。浅色分支使用约 `12%` 活跃单元、约 `0.5...1.1pt` 主半径和约 `22%...32%` 单点不透明度，以更少、更清晰的冷银灰点匹配深色分支的感知显著度；浅色累计 alpha 上限约为 `32%`，深色现有密度、尺寸、色彩和不透明度保持不变。着色器每像素固定只计算四个当前网格单元，禁止恢复参考实现的 `4 × 3 × 3` 邻域搜索；刷新上限为 `60fps`，不得跟随 ProMotion 提升到 `120fps`。持续时间只进入 GPU uniform，不向 Observation 写逐帧状态，不读取滚动 offset，也不得使用 CPU 粒子数组、Canvas 粒子循环、模糊、发光或多级离屏合成。
 - 动态背景必须在页面不可见、场景失活、Reduce Motion、低电量及严重 / 临界热状态下暂停持续刷新；停止完成后 `TimelineView` 必须进入 paused。性能降级顺序固定为“四层降三层 → 降低密度 → 降至 30fps”；如真机仍出现可感知卡顿、持续升温或能耗显著上升，默认关闭效果，不以视觉偏好覆盖性能门槛。
@@ -52,11 +52,11 @@
 - 提醒投递方式是设备级全局偏好，由 `ReminderSchedulerProtocol` 统一读写，默认 `.alarm`；普通待办与定期任务调度不得再读取各定期规则 JSON 中的旧 `reminderDelivery` 作为行为真相。旧字段只为历史 Codable 兼容保留。冷启动和后台维护不得主动弹出 AlarmKit 授权；未授权、拒绝或系统不可用时必须降级为本地通知。用户在 Profile 授权或切换投递方式后，应重建当前空间内已有待办与定期提醒。
 - 首页任务流保持不挂载 `.refreshable`；加载与同步继续使用现有 ViewModel 生命周期和显式刷新链路，不在滚动顶部新增竞争手势。
 - 已有任务详情由根级 `fullScreenCover` 打开，并在模态内拥有独立 `NavigationStack`。列表行保持紧凑布局，以 `TaskDetailRoute` 和稳定 UUID 标记行内实际内容宽度的 matched transition source；目的页使用单一 `ScrollView`、系统语义背景和详情专用全屏编辑组件，不得把 `HomeTimelineRow`、`HomeInlineTaskDetailCard`、`RoutinesTaskRow` 的展开态、Morph 测量区或 cascade 布局直接作为页面正文。不解析或写入 `UIScrollView.contentOffset`，不主动滚动、不复制任务表面、不改变其他任务的 scale / blur / opacity。进入目的页前由对应 ViewModel 建立唯一编辑 Draft；View 只持有输入、焦点、当前编辑子任务等局部视觉状态，业务 Draft、保存和完成语义继续由 ViewModel / 应用服务承载。标题编辑器首帧稳定挂载，页面挂载后一帧立即请求 `FocusState`，不等待 `viewDidAppear`、不使用固定延时或键盘通知。顶部叉号、VoiceOver Escape 与系统左滑交互式关闭直接放弃尚未确认的 Draft；右上角勾号只在标题非空且标题、备注、子任务或属性 Draft 相对已保存任务发生实际变化时启用，并在提交前统一刷新标题、备注、现有 / 新增子任务的输入法组合文本。保存 / 完成关闭期间通过 `interactiveDismissDisabled` 阻止并发关闭，保存成功才关闭模态，失败留在当前页；完成动作同样先刷新输入并保存。待办与定期底部属性轨道都使用 `safeAreaBar`，每个胶囊按固有内容宽度保留至少 `8pt` 水平内边距，整组可放下时自然排列，不足时由 `ViewThatFits` 回退为单行横向滚动；不得用可压缩的等分 frame 包裹固定宽度文字。待办日期 / 时间 / 提醒按各入口使用轻量 Sheet，定期周期 / 目标日 / 目标时间 / 提醒使用一个轻量 Sheet 宿主，按冻结的入口直接显示日期、时间或提醒内容，并只更新当前编辑 Draft。每个入口使用独立、稳定的属性 source ID，`matchedTransitionSource` 只包裹 `34pt` 可见胶囊而不包含外围 `44pt` 命中区。点击时必须把输入焦点状态与 source 一并冻结到本次 presentation：没有输入焦点且未开启 Reduce Motion 时，Sheet 根视图按本次来源使用系统 `.navigationTransition(.zoom)` 打开并返回；存在输入焦点或开启 Reduce Motion 时，本次打开和关闭成对使用 `.automatic`，避免胶囊随键盘安全区下落后再从错误位置 Zoom。不得在 Sheet 已呈现后切换转场策略，也不得用键盘通知、高度读取、固定延时、`matchedGeometryEffect` 或逐帧几何复制该效果。普通字号的紧凑 detent 必须在 Sheet 根层按实际内容高度计算，辅助功能字号改用可滚动 `.large`，不得把 presentation sizing 只挂在条件分支内。定期目标日 JSON 规则允许月度 `weekdayOfMonth` 与月 / 季 / 年 `lastBusinessDay`，新增 case 不修改 SwiftData 字段；计算器必须约束候选日期仍位于当前周期，切换周期时 ViewModel 统一归一化或清除不兼容规则。
-- 首页底部入口由 `NavigationStack` 的系统 `.bottomBar` 持有，只使用原生 `ToolbarItem`、`ToolbarSpacer`、`Menu`、`Button` 与 SF Symbols。`+` 作为 matched transition source，以预分配最终 UUID 创建对应 ViewModel 的内存会话，再通过根级 `fullScreenCover` 打开共享 `TaskCreationView`；正常动效使用系统 `.zoom`，Reduce Motion 使用 `.automatic`。创建期间不得向根 `ScrollView / LazyVStack` 注入临时任务、不得复用任务详情 route、不得复制列表焦点景深。创建页使用单一 `NavigationStack + ScrollView`、系统语义背景、带明确无障碍名称的原生叉号取消 / 勾号添加 toolbar 和 `FocusState`；待办与定期分别沿用既有创建会话及应用服务。属性轨道必须只有一个交互实例，由底部 `safeAreaBar` 常驻承载并随系统键盘安全区移动，不监听键盘通知、不读取键盘高度，也不在正文与底栏之间复制或切换控件；待办子任务必须位于属性轨道上方。紧急与关注只更新待办创建会话，并在同一次创建事务中持久化，关注成功后复用既有 Live Activity 协调器。提交必须先刷新输入法组合文本、校验标题并锁定重复请求；保存成功后 finalize 会话、关闭页面并由 ViewModel 在最终位置标记一次真实行插入动画，失败保留 UUID、输入和错误。取消直接 discard 内存会话且不写库；保存期间禁止交互下拉关闭。
+- 首页 `TabView` 承载页面并隐藏自带标签栏。底部 `safeAreaBar` 同排放置 SwiftUI `HomeTabBar` 和独立加号。`HomeTabTouch` 只在左侧标签栏内管理按压和拖动预览。松手确认或无障碍激活时经 `HomeView.activateTab` 调用 `AppRouter.selectTab`，由 `currentSurface` 决定实际选中状态与创建类型。栏外松手、手势取消、拖回原标签或拖动期间路由改变均不提交。切换时 `HomeTabMotion` 仅在退场阶段暂留旧页，退场后由同一 `TabView` 显示最新目标。连续点击同一目标的回顶请求等到该页挂载后执行，程序跳转不得触发回顶。右侧加号通过 `onCreateTask` 直接调用根视图的 `openComposer`，使用当前页面对应的创建类型。禁止用空白标签拦截选中事件来模拟加号。独立加号为创建页的 `matchedTransitionSource`，在 iOS 26 和 27 均执行 `.zoom`，Reduce Motion 下使用 `.automatic`。批量操作单独使用 `.bottomBar`。预分配最终 UUID 创建对应 ViewModel 的内存会话，再通过根级 `fullScreenCover` 打开共享 `TaskCreationView`。创建期间不得向根 `ScrollView / LazyVStack` 注入临时任务、不得复用任务详情 route、不得复制列表焦点景深。创建页使用单一 `NavigationStack + ScrollView`、系统语义背景、带明确无障碍名称的原生叉号取消 / 勾号添加 toolbar 和 `FocusState`；待办与定期分别沿用既有创建会话及应用服务。属性轨道必须只有一个交互实例，由底部 `safeAreaBar` 常驻承载并随系统键盘安全区移动，不监听键盘通知、不读取键盘高度，也不在正文与底栏之间复制或切换控件；待办子任务必须位于属性轨道上方。紧急与关注只更新待办创建会话，并在同一次创建事务中持久化，关注成功后复用既有 Live Activity 协调器。提交必须先刷新输入法组合文本、校验标题并锁定重复请求；保存成功后 finalize 会话、关闭页面并由 ViewModel 在最终位置标记一次真实行插入动画，失败保留 UUID、输入和错误。取消直接 discard 内存会话且不写库；保存期间禁止交互下拉关闭。
 - 创建页子任务插入只依赖 `TaskSubtaskDraft.id` 的稳定身份和一次局部 `withAnimation`；输入框及尾部操作槽位不得因插入或清空文本被重建。日期时间 Sheet 的连续选择只写入 View 本地 pending draft，必须在 `onDismiss` 后用一个动画事务更新业务创建 Draft，避免 Sheet 与父级胶囊同时争用布局动画。日期、时间与提醒分别作为稳定的系统 Zoom source；点击时冻结本次 source 与是否允许 Zoom，目的 Sheet 在整个打开 / 关闭周期内保持该策略。定期创建现有 `Menu + compact DatePicker` 结构不为追求转场改成第二套 Sheet。
-- 已有待办详情的时间入口使用 `TaskTimePickerSheet` 紧凑系统 Sheet，其余入口沿用既有容器，不建立全局独立 Picker 或专用大号 Sheet。刻度使用系统横向 ScrollView、居中 view-aligned 吸附与固定指针；连续位置、基础亮度和球面放大的 scaleEffect / 水平 offset 通过 visualEffect 处理，不改变布局或吸附几何；TaskTimeRulerLens 按距固定指针的连续距离返回 1–1.24 倍升余弦放大，水平 offset = distance × (scale − 1)，让刻线尺寸与视觉间距协同变化、水平中线保持稳定，接触变化局部动画，滚动坐标不写入 State；onScrollPhaseChange 的 tracking / interacting 仅控制局部接触态，不因此写入 Draft。每根 TaskTimeRulerMark 通过 onGeometryChange 发布左侧 / 中心 / 右侧三态，由各自的 TaskTimeRulerLightState 触发局部 keyframeAnimator，跨帧跳过中心也要照亮，余光不得重新乘固定中心距离导致拖尾消失。松手令球面放大恢复并停止新提亮，既有余光自然收尾；提亮仅叠加最高 18% 白色，不能淡掉底线。清除、程序定位、打开系统滚轮及失活重置光层身份，不能重建滚动节点。选择值仍由节点“是否在指针最近半格内”的 Bool 更新，不向状态发布逐帧偏移量。打开时滚动定位不写 Draft，只有用户拖动、点选或系统滚轮的 valueChanged 可产生选择；清除和程序定位必须屏蔽残余滚动回调。刻度由 `TaskTimeRulerScale` 按所选 Calendar 自然日生成，排除不存在的夏令时时刻，重复时刻使用第一次；不得按固定 24 小时秒数推进日期。仍复用 `ExistingTaskScheduleDraft` 与 `HomeViewModel.updateDraftSchedule`，不新增持久化或提交状态机。定期详情目标时间通过 `PeriodicTimePickerValue` 复用同一 `TaskTimePickerSheet`；适配层用中性日历表达完整 24 小时墙钟值，只将 hour / minute 写回 RoutinesViewModel，避免当天夏令时缺口误删未来重复任务可选时刻。待办日期时间 Sheet 继续使用系统 compact `DatePicker`；OCR 统一属性 Sheet 继续使用既有 `TaskEditorSingleColumnTimeWheel`，原内联入口继续使用小型系统 wheel Popover。所有入口共享 5 分钟粒度、清除时间同步清除提醒及原提醒提前量语义；不得再接入大号双组件 `UIPickerView`、双 `UITableView` 圆柱滚轮、边缘模糊层或另一套 pending 提交状态机。
+- 已有待办详情和定期详情的时间入口共用 `TaskTimePickerSheet`。每个 `TaskTimeWheelColumn` 使用独立的竖直 SwiftUI ScrollView、等高行和内容内首尾对称留白。`TaskTimeWheelLayout` 将系统预测落点吸附到整行偏移，点击、辅助功能、首次定位与停稳选值共用相同行距。中断惯性后若有残余偏差，按最近行校正。滚动几何只发布最近行号，轻柔景深由 visualEffect 根据视窗中心距离计算。七行数字的绘制与点按命中共用同一套纵向偏移计算，视觉行距的变化不能改变吸附位置或逐帧发布偏移。Sheet 实测内容高度，计入底部安全区后上下等距。未设置提示位于预留的底部空间，不改变面板高度。初次定位与字号变化不写草稿。
 
-- 时间刻度高光、边缘柔化和选值统一基于外层命名视窗空间。居中首尾留白必须放在 scrollTargetLayout 内容的 padding 内，不能用 contentMargins 在初次 scrollPosition 定位后才补入留白；隔离复现显示后者可让初始位置偏约半个视窗。所有刻线基础尺寸与间隔一致，球面形变只作用绘制层；分别执行自身 visualEffect，不能按一对主次刻线共享亮度；边缘柔化和选中瞬态柔光不增加背景模糊层。数字使用 numericText(value:) 并在 Text 局部绑定 selectedTime 动画，不能只声明 contentTransition 而没有动画事务，也不能让数字动画影响刻度布局。节点之间的视觉分割线不得新增选择值或改变 5 分钟吸附精度。Sheet detent 测量实际内容高度，外缘 inset = max(24, bottomSafeArea)，内容底部仅补不足部分；按钮使用 ConcentricRectangle，大时间通过 UIFont/CoreText 的稳定 00:00 样本去掉字体空白，以 containerCornerOffset 避让圆角，保留原生 Text 与 numericText，不裁剪数字或增加底框。
+- `TaskTimeWheelSelection` 在任务所属自然日内提供 5 分钟选项，跳过不存在的夏令时时刻，重复时刻只选第一次。定期详情通过 `PeriodicTimePickerValue` 的中性日历保留完整 24 小时选项。沿用 `ExistingTaskScheduleDraft`、`HomeViewModel.updateDraftSchedule` 与定期编辑草稿，保留修改时的提醒提前量、清除时间时移除提醒的语义。待办日期时间 Sheet、创建和其他轻量入口保持各自现有控件。
 
 - 定期日期选择的选项映射集中于 `PeriodicSchedulePickerValues`，横滑与程序定位属于 `PeriodicDayStrip` 的局部展示状态。居中节点只发布 Bool，visualEffect 只改变明暗，不发布逐帧 offset、不缩放日期。仅用户拖动 / 点击 / VoiceOver 调整写编辑 Draft；打开、周期重建、菜单定位和清除期间屏蔽滚动回写。月度旧 dayOfPeriod(31) 仅映射到月末显示，未操作前不改存储规则；特殊历史规则必须保留为有效选项。活跃 Draft 存在且规则为空时，不能以空值回退到持久化任务的旧规则。
 
@@ -68,7 +68,7 @@
 - `MascotBehaviorState` 只派生展示状态；编辑 > 真实处理 > 当前逾期 > 静候。真实输入通过焦点所属的 Binding 写入产生，程序性同步不触发；停笔 0.9 秒，短反馈共用 4 秒冷却。日常表情间隔随机 6～11 秒、每次保持 1～1.5 秒且不连续重复，继续复用单个 deadline Task，不按帧发布状态。编辑、处理、逾期、隐藏和禁止播放时交还旧行为；普通短反馈将 `idleFace=-1`，`noticeResult` 保留当前首页眼型并允许原表情自然到期。原生页面交接保留基础动作相位，同一渲染视图同步改变位置与大小；全局降级时有限推进退出（首页 `[0,0.3,0.3,0.1]`，已发反馈 `[0,2,0.1,0.1]`），恢复后重新安排、不补播旧反馈。首次发布运行实例前固定推进 `[0,0.15]` 并等待既有 Worker 读取屏障，避免初始空脸；推进不是延时等待。滚动以原生 ScrollPhase 的离散状态传入，拖动、滚动与惯性减速期间暂缓日常表情，结束后重新计时，不写入逐帧偏移。庆祝只来自应用服务确认的未完成到已完成，不复用同步或保存的通用通知。`TaskUpdateFeedback` 比较保存前后快照中的日期、时间、相对提醒、优先级、关注、标题、备注和子任务，定期任务同时覆盖周期和推迟；忽略更新时间等元数据。详情仅在显式保存成功并返回原生页面后一次消费，列表快捷推迟、优先级和关注在成功后消费；一次保存聚合字段变化。保存开始捕获反馈 generation，后台、锁定和切换根模式时清除已有事件并拦截在途旧结果；取消、失败、无净变化、完成前保存、创建与同步刷新不产生修改提示。
 - 首页保留 `40pt` 主体；创建/详情仅在原生 principal 导航标题旁持有一个 `30pt` 主体（完整画板约 `41.7pt`），控制器与输入会话身份不随标题或保存状态重建；正文不保留第二份角色实例。
 - 可见且允许播放才异步装载；旧加载通过 generation 和取消隔离。后台、页面遮挡、App 锁定、Reduce Motion、低电量及严重/临界热状态暂停；不积攒或返回后补播短反馈。静态兜底不阻塞原生操作，不向 Observation 写动画帧。
-- OCR Thinking 必须取当前会话真实 `.processing`，旧会话的异步结果与清理不能覆盖新会话；不以 Task 句柄存在代替处理状态。
+
 
 - 任务结果胶囊由既有 `MascotVisualTransfer` 在原window承接层中承载，`TaskUpdateNotice` 是原生UIView表面，唯一 `MascotArtworkView` 临时移入其左端；保留同一Rive实例和资源，用同配色渐变衔接表面，不更改Rive状态机或配色接口。胶囊确认期间在同一 artwork 内由 `MascotConfirmationView` 承接原生路径动画：展开期间短淡变归一到双眼，展开完成后保留180ms双眼，再收拢起笔、沿短边与长边画勾；阅读结束后先沿现有路径逆向收笔200ms，再从起笔点舒展双眼160ms并停留180ms，再收缩胶囊，再短淡变交回原Rive表情。被覆盖时暂停Rive绘制；路径关键帧只在阶段边界生成，由Core Animation播放，不向Observation发布帧。`MascotConfirmationMotion` 定义纯几何与绘制顺序；结果替换不重播已开始的勾，收缩中替换从当前呈现姿态接续，取消与系统降级清理路径动画。还原与表情停留期间的延迟收缩由可取消Task和事件UUID共同隔离，任何替换或取消都不得让旧等待收缩新胶囊。`MascotNoticeState` 按事件UUID隔离替换、取消与迟到完成；`MascotPlaybackSession` 仅在实际展开完成后启动可取消阅读计时。原生导航尚未停靠首页时保留最新待展示结果，后台/锁定/导航开始取消。胶囊尺寸来自实际锚点画板中的球体边界，文本测量只在内容/主题变化时执行；UIViewPropertyAnimator同时改变位置与宽度，不缩放文本或眼睛。
 
@@ -81,16 +81,13 @@
 - 单元测试优先于 UI 测试；只有核心逻辑无法通过单测覆盖时，才补 UI 测试。
 - 若项目已采用 Swift Testing，新测试优先使用 Swift Testing；UI 测试仍按 XCTest 体系处理。
 
-### 3.3 OCR 与 AI 约束
-- OCR 默认使用 Apple 原生 Vision / VisionKit。
+### 3.3 截图与识别
+- 截图识别使用 Vision、本地规则和可用的 Apple 端侧模型，不保留独立导入、相机识别、照片识别或剪贴板入口。
 - Vision 请求不得阻塞主线程。
 - OCR 结果必须先进入草稿确认流，不允许直接创建真实任务或项目。
-- 粘贴截图和多行文字必须使用用户主动触发的 SwiftUI `PasteButton`；禁止通过 `UIPasteboard.general` 预读、轮询或后台监听剪贴板。
-- 相机、照片与粘贴多行文字共用本地确定性解析器和草稿确认流。
-- 粘贴截图在 Vision 识别后检查 `SystemLanguageModel.default` 和输入语言可用性，使用结构化输出提取原文证据和日期短语。App 校验并计算具体日期，缺少依据时留空。模型不可用或生成失败时保留失败类别，使用本地规则筛选有日期或明确请求措辞的行动句；候选默认未选中，完整 OCR 文本仅供预览。
 - 系统分享的图片由扩展预览并显式确认。扩展原子写入受保护的 App Group 收件文件，主 App 在个人空间就绪、解锁后以稳定 ID 导入。任务与截图附件使用同一 SwiftData 事务，删除任务和删除全部数据须覆盖附件。
 - 「截屏记待办」前台 App Intent 以图片文件接收快捷指令的截屏结果。原图和裁切草稿仅在内存中，个人空间就绪或解锁后显示裁切页。各裁切范围各自识别，异步结果不可覆盖其他选区。确认使用与分享导入相同的任务草稿映射和事务，失败复用同一任务 ID 和裁切范围重试。
-- 一次确认导入多条，若部分任务写入成功，仅保留待重试的草稿，立即刷新已添加的任务。
+- 截图画布只读当前空间下有附件且未删除的任务，包含已归档的完成记录。图片按任务 ID 关联，分组使用 createdAt，不跟随 dueAt。完成、恢复、删除复用原应用服务，编辑复用原详情。缩略图决定排版，按需异步加载可见图片。
 
 ### 3.4 工程卫生
 - 若仓库启用了 `Localizable.xcstrings`，新增用户可见文案优先走字符串目录，不要把文案硬编码散落在页面中。
@@ -120,7 +117,7 @@
 - 状态机不得直接散落在 View 中。
 - 服务层先协议化，再实现具体服务。
 - 数据模型、状态流转、页面路由必须清晰可追踪。
-- 新增模型应优先面向 `Task / TaskList / Project / Reminder / UserProfile / OCRDraft` 抽象。
+- 新增模型应优先面向 `Task / TaskList / Project / Reminder / UserProfile` 抽象。
 - 当前代码里旧的 `PairSpace / relationshipID / Invite / TaskMessage / Premium / Supabase` 命名属于待删除历史包袱；新开发不得继续扩散这些语义。
 
 ## 5. 数据策略
@@ -168,20 +165,20 @@
 - `App/`：App 入口、路由、会话、依赖容器
 - `Domain/`：实体、枚举、协议、状态机
 - `Services/`：repository、本地存储、CloudKit 状态、通知、OCR
-- `Features/`：Today、Lists、Projects、Calendar、Profile、OCRImport
+- `Features/`：Today、Lists、Projects、Calendar、Profile、截图待办
 - `Shared/`：设计 token、基础组件、动画工具
 - `PreviewContent/`：mock data、preview fixture
 
 ## 7. 默认开发顺序
 1. 文档与边界统一
 2. 移除 Supabase / RevenueCat / 双人协作骨架
-3. Task / List / Project / Reminder / OCRDraft 模型与状态机
+3. Task / List / Project / Reminder 模型与状态机
 4. 服务协议与 SwiftData / CloudKit 持久化
 5. Today 首页主链路
 6. 清单与项目
 7. 时间与提醒能力
 8. 创建入口、详情页、搜索筛选
-9. 设置、提醒与 OCR 导入
+9. 设置、提醒与截图待办
 10. Widget 适配与最终验收
 
 ## 8. AI 执行规范

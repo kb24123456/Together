@@ -99,15 +99,20 @@ struct HomeView: View {
     @Environment(AppContext.self) private var appContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Bindable var viewModel: HomeViewModel
     @Bindable var routinesViewModel: RoutinesViewModel
-    let isRoutinesModePresented: Bool
+    private var currentSurface: RootSurface { appContext.router.currentSurface }
+    var screenshotFilter = ScreenshotFilter.all
+    var screenshotDetailTransition: Namespace.ID?
+    @State private var screenshotScroll: UUID?
     var isRootSurfaceVisible = true
     var isScreenshotPeekPresented = false
     @Binding var isWeeklyReviewMenuPresented: Bool
     @Binding var weeklyReviewMenuSourceFrame: CGRect
     @AccessibilityFocusState.Binding var weeklyReviewMenuFocus: HomeWeeklyReviewMenuFocus?
-    let onCreateTaskTapped: () -> Void
+    let onCreateTask: () -> Void
+    let taskCreationTransition: Namespace.ID
     let taskDetailTransition: Namespace.ID
     let onOpenTaskDetail: (TaskDetailRoute) -> Void
     let onCompletedHistoryTapped: (CompletedHistoryFilter) -> Void
@@ -117,9 +122,12 @@ struct HomeView: View {
     @State private var isTimelineReorderingActive = false
     @State private var hasHandledInitialSelectedDateTask = false
     @State private var pendingFocusTaskID: UUID?
+    @State private var timelinePosition = ScrollPosition(edge: .top)
     @State private var timelineDateBarSelection = HomeTimelineDateBarSelection()
     @State private var timelineDateBarBoundaryMaxY: CGFloat = 0
-    @State private var modeTaskRowsPresented = true
+    @State private var tabMotion: HomeTabMotion = .idle
+    @State private var pendingTabRetap: RootSurface?
+    @State private var modeTaskRowsPresented = false
     @State private var deletingTaskIDs: Set<UUID> = []
 
     private let timelineRowHorizontalInset: CGFloat = AppTheme.spacing.xl
@@ -128,24 +136,29 @@ struct HomeView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            backgroundView
-
-            contentCard
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            GradientGridBackground(
+                showsAmbientParticles: true,
+                ambientParticlesEnabled: appContext.ambientBackgroundSettings.isEnabled,
+                ambientParticlesOpacity: currentSurface == .screenshots ? 0 : 1,
+                isParticleMotionSuppressed: isAmbientParticleMotionSuppressed,
+                isSurfaceVisible: isRootSurfaceVisible && currentSurface != .screenshots
+            )
+            GeometryReader { geometry in
+                homeTabs(in: geometry)
+            }
         }
         .font(AppTheme.typography.body)
         .task {
             await viewModel.loadIfNeeded()
             await viewModel.performDeferredMaintenanceIfNeeded()
         }
-        .task(
-            id: HomeModeTaskRevealKey(
-                isPresented: isRoutinesModePresented == false,
-                reduceMotion: reduceMotion,
-                isContentReady: true
-            )
-        ) {
-            await updateModeTaskRowsPresentation()
+        .task(id: initialTimelineReady) {
+            guard !modeTaskRowsPresented, initialTimelineReady else { return }
+            if currentSurface == .today && !reduceMotion {
+                try? await Task.sleep(for: HomeModeTaskTransitionTiming.revealDelay)
+            }
+            guard !Task.isCancelled else { return }
+            modeTaskRowsPresented = true
         }
         .task(id: viewModel.selectedDateKey) {
             guard hasHandledInitialSelectedDateTask else {
@@ -214,11 +227,15 @@ struct HomeView: View {
             isCompletedSectionVisible = true
         }
         .onDisappear {
+            tabMotion = .idle
+            pendingTabRetap = nil
+            modeTaskRowsPresented = true
             isWeeklyReviewMenuPresented = false
             viewModel.cancelBatchSelection()
             onInteractionChanged?(false)
         }
-        .onChange(of: isRoutinesModePresented) { _, _ in
+        .onChange(of: currentSurface) { _, _ in
+            modeTaskRowsPresented = true
             dismissWeeklyReviewMenu(restoresAccessibilityFocus: false)
         }
         .onChange(of: viewModel.selectedDateKey) { _, _ in
@@ -233,15 +250,6 @@ struct HomeView: View {
         }
     }
 
-    private var backgroundView: some View {
-        GradientGridBackground(
-            showsAmbientParticles: true,
-            ambientParticlesEnabled: appContext.ambientBackgroundSettings.isEnabled,
-            isParticleMotionSuppressed: isAmbientParticleMotionSuppressed,
-            isSurfaceVisible: isRootSurfaceVisible
-        )
-    }
-
     private var isAmbientParticleMotionSuppressed: Bool {
         viewModel.isOverdueSheetPresented
             || viewModel.isWeeklyCompletedSheetPresented
@@ -253,7 +261,7 @@ struct HomeView: View {
     private var showsStartupRestoreStatus: Bool {
         appContext.startupRestorePresentationState.isVisible
             && appContext.sessionStore.activeMode == .single
-            && !isOverlayModeActive
+            && currentSurface == .today
     }
 
     private var showsStartupRestorePlaceholder: Bool {
@@ -262,6 +270,10 @@ struct HomeView: View {
             return true
         }
         return false
+    }
+
+    private var initialTimelineReady: Bool {
+        !showsStartupRestorePlaceholder && (viewModel.loadState == .loaded || !viewModel.items.isEmpty)
     }
 
     private var startupRestorePlaceholder: some View {
@@ -313,23 +325,134 @@ struct HomeView: View {
         reduceMotion ? .easeInOut(duration: 0.18) : AppTheme.motion.smooth
     }
 
-    private var contentCard: some View {
-        ZStack(alignment: .top) {
-            tasksContent
-                .opacity(isOverlayModeActive ? 0 : 1)
-                .offset(y: routinesTaskSurfaceOffset)
-                .scaleEffect(routinesTaskSurfaceScale, anchor: .top)
-                .blur(radius: routinesTaskSurfaceBlur)
-                .allowsHitTesting(!isOverlayModeActive)
-                .accessibilityHidden(isOverlayModeActive)
-                .animation(taskSurfaceModeAnimation, value: isRoutinesModePresented)
+    private var hidesTabBar: Bool {
+        isScreenshotPeekPresented || viewModel.isBatchSelecting
+    }
 
-            if isRoutinesModePresented {
-                routinesModeContent
-                    .transition(.opacity.combined(with: .offset(y: 12)))
-                    .allowsHitTesting(true)
+    private func activateTab(_ tab: RootSurface) {
+        guard isRootSurfaceVisible, !hidesTabBar, !isWeeklyReviewMenuPresented else { return }
+        let previous = currentSurface
+        // A second tap can arrive before the new page has a scroll reader.
+        if tab == previous, case .leaving = tabMotion {
+            pendingTabRetap = tab
+            return
+        }
+        pendingTabRetap = nil
+        appContext.router.selectTab(tab)
+        guard previous != currentSurface else { return }
+        tabMotion = tabMotion.selecting(currentSurface, from: previous)
+    }
+
+    private func homeTabs(in geometry: GeometryProxy) -> some View {
+        let page = tabMotion.page(for: currentSurface)
+        let duration = tabMotion.duration(reduceMotion: reduceMotion)
+        let animation: Animation? = switch tabMotion {
+        case .idle: .easeOut(duration: duration)
+        case .leaving: .easeIn(duration: duration)
+        case .entering: nil
+        }
+        return TabView(selection: Binding(get: { page }, set: activateTab)) {
+            ForEach(RootSurface.allCases, id: \.self) { surface in
+                Tab(value: surface) {
+                    tabPage(surface)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .toolbar(.hidden, for: .tabBar)
+                } label: {
+                    Text(surface.tabTitle)
+                }
             }
         }
+        .tabViewStyle(.tabBarOnly)
+        .animation(animation) { content in
+            content
+                .offset(y: tabMotion.offset(reduceMotion: reduceMotion))
+                .opacity(tabMotion == .idle ? 1 : 0)
+        }
+        .allowsHitTesting(page == currentSurface)
+        .accessibilityHidden(page != currentSurface)
+        .task(id: tabMotion) { [phase = tabMotion] in
+            guard !Task.isCancelled, tabMotion == phase else { return }
+            switch phase {
+            case .idle:
+                if let pending = pendingTabRetap {
+                    pendingTabRetap = nil
+                    if pending == currentSurface { activateTab(pending) }
+                }
+            case .leaving:
+                do { try await Task.sleep(for: .seconds(duration)) } catch { return }
+                guard !Task.isCancelled, tabMotion == phase else { return }
+                tabMotion = .entering
+            case .entering:
+                tabMotion = .idle
+            }
+        }
+        .safeAreaBar(edge: .bottom, spacing: 0) {
+            if !viewModel.isBatchSelecting {
+                homeBottomBar(in: geometry)
+                    .allowsHitTesting(!isScreenshotPeekPresented)
+                    .accessibilityHidden(isScreenshotPeekPresented)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func tabPage(_ surface: RootSurface) -> some View {
+        switch surface {
+        case .today:
+            tasksContent
+        case .routines:
+            routinesModeContent
+        case .screenshots:
+            ScreenshotGallery(
+                viewModel: viewModel, filter: screenshotFilter, scroll: $screenshotScroll,
+                detailTransition: screenshotDetailTransition, onOpen: onOpenTaskDetail
+            )
+            .onScrollPhaseChange { _, phase in
+                guard currentSurface == .screenshots else { return }
+                onInteractionChanged?(phase != .idle)
+            }
+        }
+    }
+
+    private func homeBottomBar(in geometry: GeometryProxy) -> some View {
+        let diameter = HomeTabBarLayout.diameter
+        let bottom = geometry.safeAreaInsets.bottom
+        var cornerRadius: CGFloat = 0
+        if #available(iOS 27.0, *) {
+            let bounds = CGRect(x: 0, y: 0, width: geometry.size.width, height: geometry.size.height + bottom)
+            if let radii = geometry.concentricCornerRadii(in: bounds) {
+                cornerRadius = max(radii.bottomLeading, radii.bottomTrailing)
+            }
+        }
+        let layout = HomeTabBarLayout(width: geometry.size.width, bottomSafeArea: bottom,
+                                      cornerRadius: cornerRadius, compactHeight: verticalSizeClass == .compact)
+        return HStack(alignment: .center, spacing: HomeTabBarLayout.spacing) {
+            HomeTabBar(layout: layout, selection: currentSurface, onSelect: activateTab)
+
+            Button(action: onCreateTask) {
+                Image(systemName: "plus")
+                    .font(.system(size: 23, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+            }
+            .controlSize(.extraLarge)
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.circle)
+            .tint(.black)
+            .frame(width: diameter, height: diameter)
+            .matchedTransitionSource(id: TaskCreationTransitionSource.addButton, in: taskCreationTransition) {
+                $0.clipShape(.rect(cornerRadius: diameter / 2))
+            }
+            .accessibilityIdentifier("together.bottom-toolbar.add")
+            .accessibilityLabel(currentSurface == .routines ? "新建定期任务" : "新建待办")
+        }
+        .padding(.bottom, layout.bottomPadding)
+        .frame(maxWidth: .infinity)
+        .background(AppTheme.colors.gradientBottom, ignoresSafeAreaEdges: [.horizontal, .bottom])
+        // Keep the system soft edge above the controls, outside their opaque backing.
+        .padding(.top, verticalSizeClass == .compact
+                 ? AppTheme.hierarchy.spacing.component
+                 : AppTheme.hierarchy.spacing.section)
     }
 
     private var tasksContent: some View {
@@ -345,7 +468,6 @@ struct HomeView: View {
                 .onDisappear { reportScrollInteraction(.idle, routines: false) }
                 .id("startup-restore-\(viewModel.selectedDateKey)")
                 .scrollIndicators(.hidden)
-                .scrollDisabled(isOverlayModeActive)
                 .applySoftScrollEdgeTransition()
                 .transition(timelineTransition)
             } else if viewModel.items.isEmpty,
@@ -367,7 +489,6 @@ struct HomeView: View {
                 .onDisappear { reportScrollInteraction(.idle, routines: false) }
                 .id("empty-\(viewModel.selectedDateKey)")
                 .scrollIndicators(.hidden)
-                .scrollDisabled(isOverlayModeActive)
                 .applySoftScrollEdgeTransition()
                 .transition(timelineTransition)
             } else {
@@ -540,7 +661,7 @@ struct HomeView: View {
     private var routinesModeContent: some View {
         RoutinesListContent(
             viewModel: routinesViewModel,
-            isPresented: isRoutinesModePresented,
+            isPresented: currentSurface == .routines,
             contentTopPadding: 0,
             contentBottomPadding: 104,
             showsCanvasBackground: false,
@@ -552,7 +673,7 @@ struct HomeView: View {
     }
 
     private func reportScrollInteraction(_ phase: ScrollPhase, routines: Bool) {
-        guard routines == isRoutinesModePresented else { return }
+        guard currentSurface == (routines ? .routines : .today) else { return }
         onInteractionChanged?(isRootSurfaceVisible && phase != .idle)
     }
 
@@ -705,11 +826,15 @@ struct HomeView: View {
                 }
             }
         }
+        .scrollPosition($timelinePosition)
+        .onChange(of: appContext.router.scrollToTopRevision) { _, _ in
+            guard currentSurface == .today else { return }
+            withAnimation(reduceMotion ? nil : .smooth) { timelinePosition.scrollTo(edge: .top) }
+        }
         .onScrollPhaseChange { _, phase in reportScrollInteraction(phase, routines: false) }
         .onDisappear { reportScrollInteraction(.idle, routines: false) }
         .defaultScrollAnchor(.top, for: .alignment)
         .scrollIndicators(.hidden)
-        .scrollDisabled(isOverlayModeActive)
         .safeAreaPadding(.top, 0)
         .safeAreaPadding(.bottom, 0)
     }
@@ -720,9 +845,7 @@ struct HomeView: View {
         usesDateBar: Bool
     ) -> some View {
         if usesDateBar, section.id == displayedActiveSections.first?.id {
-            Color.clear
-                .frame(height: 0)
-                .accessibilityHidden(true)
+            EmptyView()
         } else if usesDateBar {
             timelineSectionHeaderLayout(section)
                 .opacity(timelineDateBarSelection.activeSectionID == section.id ? 0 : 1)
@@ -1226,15 +1349,12 @@ struct HomeView: View {
                             .font(AppTheme.typography.sized(17, weight: .semibold))
                             .foregroundStyle(AppTheme.colors.body.opacity(0.6))
 
-                        Text("添加一个新任务，或用 OCR 导入纸面清单")
+                        Text("点加号新建待办，也可以通过系统分享添加截图")
                             .font(AppTheme.typography.sized(14, weight: .medium))
                             .foregroundStyle(AppTheme.colors.body.opacity(0.38))
                     }
 
-                    Button {
-                        HomeInteractionFeedback.selection()
-                        onCreateTaskTapped()
-                    } label: {
+                    Button(action: onCreateTask) {
                         HStack(spacing: AppTheme.spacing.xs) {
                             Image(systemName: "plus")
                                 .font(AppTheme.typography.sized(14, weight: .semibold))
@@ -1292,65 +1412,10 @@ struct HomeView: View {
         .accessibilityHint("打开本周已完成任务")
     }
 
-    private var modeFadeAnimation: Animation {
-        reduceMotion
-            ? .easeOut(duration: 0.14)
-            : .easeOut(duration: 0.16)
-    }
-
-    private var taskSurfaceModeAnimation: Animation {
-        guard reduceMotion == false else { return .easeInOut(duration: 0.18) }
-        return isRoutinesModePresented
-            ? .smooth(duration: 0.24, extraBounce: 0)
-            : .smooth(duration: 0.34, extraBounce: 0).delay(0.06)
-    }
-
     private func modeTaskRowAnimation(index: Int, taskCount: Int) -> Animation {
-        let delay = HomeModeTaskTransitionTiming.delay(
-            for: index,
-            taskCount: taskCount,
-            isPresented: modeTaskRowsPresented,
-            reduceMotion: reduceMotion
+        HomeModeTaskTransitionTiming.animation(
+            index: index, elementCount: taskCount, isPresented: modeTaskRowsPresented, reduceMotion: reduceMotion
         )
-        return reduceMotion
-            ? .easeInOut(duration: 0.18)
-            : .linear(duration: HomeModeTaskTransitionTiming.rowDuration).delay(delay)
-    }
-
-    private func updateModeTaskRowsPresentation() async {
-        let shouldPresent = isRoutinesModePresented == false
-        guard shouldPresent else {
-            modeTaskRowsPresented = false
-            return
-        }
-        guard reduceMotion == false else {
-            modeTaskRowsPresented = true
-            return
-        }
-        guard modeTaskRowsPresented == false else { return }
-
-        try? await Task.sleep(for: HomeModeTaskTransitionTiming.revealDelay)
-        guard Task.isCancelled == false else { return }
-        modeTaskRowsPresented = true
-    }
-
-    private var routinesTaskSurfaceOffset: CGFloat {
-        guard reduceMotion == false, isRoutinesModePresented else { return 0 }
-        return -8
-    }
-
-    private var routinesTaskSurfaceScale: CGFloat {
-        guard reduceMotion == false, isRoutinesModePresented else { return 1 }
-        return 0.985
-    }
-
-    private var routinesTaskSurfaceBlur: CGFloat {
-        guard reduceMotion == false, isRoutinesModePresented else { return 0 }
-        return 2
-    }
-
-    private var isOverlayModeActive: Bool {
-        isRoutinesModePresented
     }
 
     private var timelineTransition: AnyTransition {
@@ -1447,11 +1512,11 @@ private struct HomePreviewContainer: View {
         HomeView(
             viewModel: context.homeViewModel,
             routinesViewModel: context.routinesViewModel,
-            isRoutinesModePresented: false,
             isWeeklyReviewMenuPresented: $isWeeklyReviewMenuPresented,
             weeklyReviewMenuSourceFrame: $weeklyReviewMenuSourceFrame,
             weeklyReviewMenuFocus: $weeklyReviewMenuFocus,
-            onCreateTaskTapped: {},
+            onCreateTask: {},
+            taskCreationTransition: taskDetailTransition,
             taskDetailTransition: taskDetailTransition,
             onOpenTaskDetail: { _ in },
             onCompletedHistoryTapped: { _ in }
@@ -2797,11 +2862,6 @@ private struct HomeOverdueSummarySheet: View {
             if viewModel.isOverdueBatchSelecting { viewModel.cancelBatchSelection() }
         }
         .modifier(ScreenshotPeekLayer(selection: $screenshotPeek))
-        .overlay(alignment: .topLeading) {
-            ScreenshotPeekCloseButton(selection: $screenshotPeek)
-                .padding(.leading, AppTheme.spacing.xl)
-                .padding(.top, AppTheme.spacing.lg)
-        }
         .interactiveDismissDisabled(viewModel.isBatchProcessing || screenshotPeek != nil)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.hidden)
@@ -2823,7 +2883,6 @@ private struct HomeOverdueSummarySheet: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
-        .modifier(ScreenshotControlVisibility(peek: screenshotPeek))
     }
 
     @ViewBuilder

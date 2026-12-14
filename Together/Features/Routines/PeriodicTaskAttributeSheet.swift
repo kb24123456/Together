@@ -16,6 +16,9 @@ struct PeriodicTaskAttributeSheet: View {
     init(task: PeriodicTask, viewModel: RoutinesViewModel, source: TaskAttributeEditorTransitionSource) {
         self.task = task
         self.viewModel = viewModel
+        if source == .periodicTargetTime {
+            _contentHeight = State(initialValue: TaskTimePickerSheet.initialHeight)
+        }
         _page = State(initialValue: source == .periodicTargetTime ? .time : source == .periodicReminder ? .reminder : .schedule)
     }
 
@@ -48,21 +51,16 @@ struct PeriodicTaskAttributeSheet: View {
             case .time:
                 TaskTimePickerSheet(
                     initialDraft: PeriodicTimePickerValue.draft(rule: rule),
-                    contextTitle: timeContext,
                     calendar: PeriodicTimePickerValue.calendar,
                     seed: PeriodicTimePickerValue.seed(),
-                    onContentHeightChange: { contentHeight = $0 },
-                    selectionFeedback: HomeInteractionFeedback.selection
+                    onContentHeightChange: { contentHeight = $0 }
                 ) { draft in
-                    if let time = draft.selectedTime {
-                        let calendar = PeriodicTimePickerValue.calendar
-                        viewModel.updateDraftTargetTime(
-                            hour: calendar.component(.hour, from: time),
-                            minute: calendar.component(.minute, from: time)
-                        )
-                    } else {
-                        viewModel.clearDraftTargetTime()
-                    }
+                    guard let time = draft.selectedTime else { return }
+                    let calendar = PeriodicTimePickerValue.calendar
+                    viewModel.updateDraftTargetTime(
+                        hour: calendar.component(.hour, from: time),
+                        minute: calendar.component(.minute, from: time)
+                    )
                 }
             case .reminder:
                 PeriodicPickerSheetSurface(onHeightChange: { contentHeight = $0 }) {
@@ -311,10 +309,6 @@ struct PeriodicTaskAttributeSheet: View {
         let displayed = PeriodicSchedulePickerValues.displayedTiming(timing, cycle: cycle)
         return PeriodicSchedulePickerValues.days(cycle: cycle, selected: timing)
             .first(where: { $0.timing == displayed })?.title ?? "未设置"
-    }
-    private var timeContext: String {
-        if cycle == .daily || rule?.timing == nil { return cycle.title }
-        return "\(cycle.title) · \(dayTitle)"
     }
 }
 

@@ -5,7 +5,7 @@ import Observation
 @Observable
 final class AppRouter {
     private(set) var activeComposer: ComposerRoute?
-    var activeOCRReviewSession: OCRReviewSession?
+    private(set) var scrollToTopRevision: UInt = 0
     private(set) var pendingComposerTitle: String?
     var pendingPeriodicCycle: PeriodicCycle?
     var isProfilePresented = false
@@ -19,6 +19,15 @@ final class AppRouter {
 
     var isRoutinesModePresented: Bool {
         currentSurface == .routines
+    }
+
+    func selectTab(_ surface: RootSurface) {
+        guard !isProfilePresented, activeComposer == nil else { return }
+        if currentSurface == surface {
+            scrollToTopRevision &+= 1
+        } else {
+            currentSurface = surface
+        }
     }
 
     func requestComposer(_ route: ComposerRoute, title: String? = nil) {

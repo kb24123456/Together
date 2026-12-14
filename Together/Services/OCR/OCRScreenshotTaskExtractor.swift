@@ -7,7 +7,7 @@ extension ScreenshotFields {
         guard let text = try? await OCRTextRecognizer().recognizeText(in: image), !Task.isCancelled else { return Self() }
         if let local = localSuggestion(text: text, today: today, calendar: calendar) { return local }
 
-        let drafts: [OCRImportTaskDraft]
+        let drafts: [ScreenshotSuggestion]
         let candidates = try? await OCRScreenshotTaskExtractor().extract(from: text)
         if let candidates {
             drafts = OCRScreenshotDraftParser.tasks(from: candidates, rawText: text, referenceDate: today, calendar: calendar)
@@ -16,15 +16,9 @@ extension ScreenshotFields {
         }
         guard drafts.count == 1, let draft = drafts.first else { return Self() }
         let candidate = candidates?.first { $0.sourceText == draft.sourceText }
-        let clock = draft.sourceText.flatMap { evidence in
-            OCRScreenshotDraftParser.clockTime(candidate?.timeText, source: evidence, on: today, calendar: calendar)
-        }
+        let clock = OCRScreenshotDraftParser.clockTime(candidate?.timeText, source: draft.sourceText, on: today, calendar: calendar)
         return Self(title: draft.title, notes: draft.sourceText, time: draft.hasExplicitTime ? draft.dueAt : clock)
     }
-}
-
-nonisolated protocol OCRScreenshotTaskExtracting: Sendable {
-    func extract(from text: String) async throws -> [OCRScreenshotTaskCandidate]
 }
 
 nonisolated enum OCRScreenshotModelIssue: Error {
@@ -33,19 +27,17 @@ nonisolated enum OCRScreenshotModelIssue: Error {
     case modelNotReady
     case unsupportedLanguage
     case generationFailed
-
-    var message: String {
-        switch self {
-        case .deviceNotEligible: "这台设备当前无法调用 Apple 端侧模型。"
-        case .intelligenceDisabled: "Apple 智能尚未开启。"
-        case .modelNotReady: "Apple 端侧模型尚未就绪。"
-        case .unsupportedLanguage: "Apple 端侧模型暂不支持这段文字的语言。"
-        case .generationFailed: "端侧模型未能完成本次识别。"
-        }
-    }
 }
 
-nonisolated struct OCRScreenshotTaskExtractor: OCRScreenshotTaskExtracting {
+nonisolated struct ScreenshotSuggestion {
+    let title: String
+    let notes: String?
+    let dueAt: Date?
+    let hasExplicitTime: Bool
+    let sourceText: String
+}
+
+nonisolated struct OCRScreenshotTaskExtractor {
     func extract(from text: String) async throws -> [OCRScreenshotTaskCandidate] {
         let model = SystemLanguageModel.default
         switch model.availability {
@@ -99,7 +91,7 @@ nonisolated enum OCRScreenshotDraftParser {
 
     static func fallbackTasks(
         rawText: String, referenceDate: Date, calendar: Calendar
-    ) -> [OCRImportTaskDraft] {
+    ) -> [ScreenshotSuggestion] {
         let messageTimestamp = #/([0-9]{4}年[0-9]{1,2}月[0-9]{1,2}[日号號])\s*[0-9]{1,2}:[0-9]{2}/#
         let requestPrefix = #/(?:(?:记得|記得|记住|記住|别忘了|別忘了|麻烦|麻煩|请你|請你|请|請|帮我|幫我)\s*)+/#
         let action = #/(?:送|接|带|帶|买|買|取|拿|交|缴纳|繳納|支付|归还|歸還|借|预约|預約|订|訂|办理|辦理|提交|打印|发给|發給|联系|聯繫|打电话|打電話|确认|確認|安排|准备|準備|整理)\s*\S/#
@@ -136,11 +128,7 @@ nonisolated enum OCRScreenshotDraftParser {
             ))
         }
 
-        return tasks(from: candidates, rawText: rawText, referenceDate: referenceDate, calendar: calendar).map { task in
-            var draft = task
-            draft.isSelected = false
-            return draft
-        }
+        return tasks(from: candidates, rawText: rawText, referenceDate: referenceDate, calendar: calendar)
     }
 
     static func tasks(
@@ -148,7 +136,7 @@ nonisolated enum OCRScreenshotDraftParser {
         rawText: String,
         referenceDate: Date,
         calendar: Calendar
-    ) -> [OCRImportTaskDraft] {
+    ) -> [ScreenshotSuggestion] {
         let page = normalized(rawText)
         var seen = Set<TaskIdentity>()
 
@@ -164,7 +152,7 @@ nonisolated enum OCRScreenshotDraftParser {
             }
             let dueAt = time ?? dueDay
             guard seen.insert(TaskIdentity(title: normalized(title), dueAt: dueAt)).inserted else { return nil }
-            return OCRImportTaskDraft(
+            return ScreenshotSuggestion(
                 title: title,
                 notes: time == nil ? vagueTimeNote(candidate.timeText, in: source) : nil,
                 dueAt: dueAt,

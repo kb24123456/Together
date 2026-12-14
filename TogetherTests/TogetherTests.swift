@@ -277,6 +277,28 @@ struct TogetherTests {
         )
     }
 
+    @Test func firstHomeLoadShowsTodayImmediatelyAndOnlyAnimatesLaterArrivals() async {
+        let tasks = (1...3).map { index in
+            var item = makeHomeFilterItem(title: "今天 \(index)", completedAt: nil, status: .inProgress)
+            item.dueAt = .now
+            return item
+        }
+        let repository = MockItemRepository(items: tasks)
+        let viewModel = makeInlineDetailHomeViewModel(repository: repository)
+        await viewModel.loadIfNeeded()
+
+        #expect(viewModel.activeTimelineSections.first?.count == 3)
+        #expect(Set(viewModel.activeTimelineEntries.map(\.itemID)) == Set(tasks.map(\.id)))
+        #expect(!tasks.contains { viewModel.isAnimatingInsertion(for: $0.id) })
+
+        var arrived = makeHomeFilterItem(title: "同步新增", completedAt: nil, status: .inProgress)
+        arrived.dueAt = .now
+        repository.homeItemsFetchTransform = { $0 + [arrived] }
+        await viewModel.reload(reason: .sync)
+        #expect(viewModel.isAnimatingInsertion(for: arrived.id))
+        #expect(!tasks.contains { viewModel.isAnimatingInsertion(for: $0.id) })
+    }
+
     @Test func inlineDetailSaveRefreshesRowSummaryBeforeCollapse() async throws {
         let item = makeHomeFilterItem(
             title: "原始列表标题",
@@ -526,63 +548,6 @@ struct TogetherTests {
         #expect(reopened.followedAt == nil)
     }
 
-    @Test func ocrStructuralOperationsAddDeleteAndMoveTopLevelTasks() {
-        let first = OCRImportTaskDraft(title: "第一条")
-        let second = OCRImportTaskDraft(title: "第二条")
-        let viewModel = OCRImportViewModel()
-        viewModel.draft = OCRImportDraft(
-            rawText: "第一条\n第二条",
-            updatedAt: Date(timeIntervalSince1970: 1),
-            status: .needsReview,
-            taskDrafts: [first, second]
-        )
-
-        let addedID = viewModel.addTask(after: first.id)
-        #expect(viewModel.draft.taskDrafts.map(\.id) == [first.id, addedID, second.id])
-
-        viewModel.deleteTask(id: addedID)
-        #expect(viewModel.draft.taskDrafts.map(\.id) == [first.id, second.id])
-
-        viewModel.moveTasks(fromOffsets: IndexSet(integer: 0), toOffset: 2)
-        #expect(viewModel.draft.taskDrafts.map(\.id) == [second.id, first.id])
-        #expect(viewModel.draft.rawText == "第一条\n第二条")
-        #expect(viewModel.draft.updatedAt > Date(timeIntervalSince1970: 1))
-    }
-
-    @Test func ocrMergeAndSplitPreserveRawTextAndSelection() {
-        let child = OCRImportSubtaskDraft(
-            title: "已有子项",
-            isSelected: false,
-            sourceText: "- 已有子项"
-        )
-        let first = OCRImportTaskDraft(title: "主任务", isSelected: false, sourceText: "主任务")
-        let second = OCRImportTaskDraft(
-            title: "待合并任务",
-            isSelected: true,
-            sourceText: "待合并任务",
-            subtasks: [child]
-        )
-        let viewModel = OCRImportViewModel()
-        viewModel.draft = OCRImportDraft(
-            rawText: "主任务\n待合并任务\n- 已有子项",
-            status: .needsReview,
-            taskDrafts: [first, second]
-        )
-
-        #expect(viewModel.mergeTaskWithPrevious(id: second.id))
-        #expect(viewModel.draft.taskDrafts.count == 1)
-        #expect(viewModel.draft.taskDrafts[0].id == first.id)
-        #expect(viewModel.draft.taskDrafts[0].isSelected)
-        #expect(viewModel.draft.taskDrafts[0].subtasks.map(\.isSelected) == [true, false])
-
-        #expect(viewModel.splitSubtask(taskID: first.id, subtaskID: child.id))
-        #expect(viewModel.draft.taskDrafts.count == 2)
-        #expect(viewModel.draft.taskDrafts[1].title == child.title)
-        #expect(viewModel.draft.taskDrafts[1].isSelected == false)
-        #expect(viewModel.draft.taskDrafts[1].sourceText == child.sourceText)
-        #expect(viewModel.draft.rawText == "主任务\n待合并任务\n- 已有子项")
-    }
-
     @Test func appDeepLinkParsesOnlySupportedRoutes() {
         let taskID = UUID()
 
@@ -597,7 +562,7 @@ struct TogetherTests {
     }
 
     @Test func newTaskDeepLinkOpensComposerFromToday() async throws {
-        let appContext = try makeOCRAppContext(
+        let appContext = try makeTestAppContext(
             taskApplicationService: CapturingTaskApplicationService()
         )
 
@@ -608,7 +573,7 @@ struct TogetherTests {
     }
 
     @Test func missingTaskDeepLinkProducesRetryableFeedback() async throws {
-        let appContext = try makeOCRAppContext(
+        let appContext = try makeTestAppContext(
             taskApplicationService: CapturingTaskApplicationService()
         )
         let missingTaskID = UUID()
@@ -622,7 +587,7 @@ struct TogetherTests {
     }
 
     @Test func successfulCloudImportRemovesRemotelyDeletedTaskFromForegroundCache() async throws {
-        let appContext = try makeOCRAppContext(
+        let appContext = try makeTestAppContext(
             taskApplicationService: CapturingTaskApplicationService(),
             cloudImportConvergenceDelays: [.zero, .zero]
         )
@@ -657,7 +622,7 @@ struct TogetherTests {
         restoredUser.avatarAssetID = originalUser.id.uuidString.lowercased()
         restoredUser.avatarVersion = 3
         let profileRepository = StartupProfileRestoreRepository(restoredUser: restoredUser)
-        let appContext = try makeOCRAppContext(
+        let appContext = try makeTestAppContext(
             taskApplicationService: CapturingTaskApplicationService(),
             userProfileRepository: profileRepository
         )
@@ -672,7 +637,7 @@ struct TogetherTests {
     @Test func successfulCloudImportRetriesProfileRestoreForLateAvatarPayload() async throws {
         let restoredUser = MockDataFactory.makeCurrentUser()
         let profileRepository = StartupProfileRestoreRepository(restoredUser: restoredUser)
-        let appContext = try makeOCRAppContext(
+        let appContext = try makeTestAppContext(
             taskApplicationService: CapturingTaskApplicationService(),
             userProfileRepository: profileRepository,
             cloudImportConvergenceDelays: [.zero, .zero]
@@ -932,27 +897,6 @@ struct TogetherTests {
         #expect(narrowAccessibilityWidth == 196)
     }
 
-    @Test func ocrMediaControlsPreserveDeviceBottomSafeArea() {
-        #expect(
-            OCRMediaLayout.controlsBottomPadding(
-                safeAreaBottom: 34,
-                designSpacing: 16
-            ) == 50
-        )
-    }
-
-    @Test func ocrSourceSheetSessionStartsFromSelectedMenuAction() {
-        let cameraSession = OCRSourceSheetSession(source: .camera)
-        let photosSession = OCRSourceSheetSession(source: .photos)
-        let pasteTextSession = OCRSourceSheetSession(source: .pasteText)
-
-        #expect(cameraSession.viewModel.flowState == .camera)
-        #expect(photosSession.viewModel.flowState == .photos)
-        #expect(pasteTextSession.viewModel.flowState == .pasteText)
-        #expect(cameraSession.viewModel !== photosSession.viewModel)
-        #expect(photosSession.viewModel !== pasteTextSession.viewModel)
-    }
-
     @Test func itemStateMachineCompletesInProgressTask() async throws {
         let next = ItemStateMachine.nextStatus(
             from: .inProgress,
@@ -1202,331 +1146,6 @@ struct TogetherTests {
             Issue.record("文件清理失败时不得报告删除完成")
             return
         }
-    }
-
-    @Test func ocrParserCreatesTaskDraftsFromPlainLines() {
-        let draft = OCRImportDraftParser.parse(rawText: """
-        - 买牛奶
-        2. 整理周报
-        □ 给房东发消息
-        """)
-
-        #expect(draft.status == .needsReview)
-        #expect(draft.taskDrafts.map(\.title) == ["买牛奶", "整理周报", "给房东发消息"])
-    }
-
-    @Test func ocrParserCreatesTaskWithSubtasksFromHeadingAndBullets() {
-        let draft = OCRImportDraftParser.parse(rawText: """
-        搬家准备:
-        - 预约搬家公司
-        - 打包厨房
-        """)
-
-        #expect(draft.taskDrafts.count == 1)
-        #expect(draft.taskDrafts.first?.title == "搬家准备")
-        #expect(draft.taskDrafts.first?.subtasks.map(\.title) == ["预约搬家公司", "打包厨房"])
-    }
-
-    @Test func ocrParserPreservesTopLevelSourceOrder() {
-        let draft = OCRImportDraftParser.parse(rawText: """
-        先买牛奶
-        搬家准备:
-        - 预约搬家公司
-        - 打包厨房
-        """)
-
-        #expect(draft.taskDrafts.map(\.title) == ["先买牛奶", "搬家准备"])
-        #expect(draft.taskDrafts.last?.subtasks.map(\.title) == ["预约搬家公司", "打包厨房"])
-    }
-
-    @Test func ocrViewModelCreatesReviewFromPastedMultilineText() {
-        let viewModel = OCRImportViewModel()
-
-        viewModel.showPasteText()
-        viewModel.processText("""
-        1. 买牛奶
-        2. 整理周报
-        """)
-
-        #expect(viewModel.flowState == .review)
-        #expect(viewModel.draft.status == .needsReview)
-        #expect(viewModel.draft.taskDrafts.map(\.title) == ["买牛奶", "整理周报"])
-    }
-
-    @Test func ocrViewModelKeepsPasteSurfaceForBlankText() {
-        let viewModel = OCRImportViewModel()
-
-        viewModel.showPasteText()
-        viewModel.processText("  \n\n ")
-
-        #expect(viewModel.flowState == .pasteText)
-        #expect(viewModel.draft.status == .failed)
-        #expect(viewModel.draft.taskDrafts.isEmpty)
-        #expect(viewModel.errorMessage == "剪贴板中没有可导入的文字。")
-    }
-
-    @MainActor
-    @Test func pastedScreenshotCreatesDatedDraftAndRequiresConfirmation() async throws {
-        let calendar = gregorianCalendar()
-        let saturday = try #require(calendar.date(from: DateComponents(year: 2026, month: 11, day: 28)))
-        let sunday = try #require(calendar.date(byAdding: .day, value: 1, to: saturday))
-        let image = try #require(makeTestImage())
-        let text = "周日记得送狗去洗澡"
-        let candidate = OCRScreenshotTaskCandidate(
-            title: "送狗洗澡", sourceText: text, dateText: "周日", timeText: nil, messageDateText: nil
-        )
-        let service = CapturingTaskApplicationService()
-        service.capturesCreates = true
-        let appContext = try makeOCRAppContext(taskApplicationService: service)
-        let viewModel = OCRImportViewModel(
-            recognizer: StubOCRTextRecognizer(result: .success(text)),
-            screenshotExtractor: StubOCRScreenshotTaskExtractor(tasks: [candidate])
-        )
-
-        viewModel.showPasteScreenshot()
-        #expect(viewModel.flowState == .pasteScreenshot)
-        await viewModel.processImages([image], asScreenshots: true, referenceDate: saturday, calendar: calendar)
-
-        #expect(viewModel.flowState == .review)
-        #expect(viewModel.draft.taskDrafts.first?.dueAt == sunday)
-        #expect(service.createdDrafts.isEmpty)
-        #expect(await viewModel.apply(to: appContext))
-        #expect(service.createdDrafts.map(\.title) == ["送狗洗澡"])
-        #expect(service.createdDrafts.first?.dueAt == sunday)
-        #expect(service.createdDrafts.first?.hasExplicitTime == false)
-    }
-
-    @MainActor
-    @Test func pastedScreenshotFallbackShowsOnlyUnselectedTasksAndTheReason() async throws {
-        let image = try #require(makeTestImage())
-        let text = "07:01\n美食求助\n周日记得送狗去洗澡\n嗯嗯"
-        let viewModel = OCRImportViewModel(
-            recognizer: StubOCRTextRecognizer(result: .success(text)),
-            screenshotExtractor: StubOCRScreenshotTaskExtractor(tasks: nil, issue: .deviceNotEligible)
-        )
-
-        await viewModel.processImages([image], asScreenshots: true)
-
-        #expect(viewModel.flowState == .review)
-        #expect(viewModel.screenshotModelIssue == .deviceNotEligible)
-        #expect(viewModel.draft.rawText == text)
-        #expect(viewModel.draft.taskDrafts.map(\.title) == ["送狗去洗澡"])
-        #expect(!viewModel.canApply)
-    }
-
-    @MainActor
-    @Test func pastedScreenshotFallbackWithNoCandidatesKeepsOriginalTextAndAllowsManualEntry() async throws {
-        let image = try #require(makeTestImage())
-        let text = "07:01\n美食求助\n嗯嗯"
-        let viewModel = OCRImportViewModel(
-            recognizer: StubOCRTextRecognizer(result: .success(text)),
-            screenshotExtractor: StubOCRScreenshotTaskExtractor(tasks: nil, issue: .modelNotReady)
-        )
-
-        await viewModel.processImages([image], asScreenshots: true)
-
-        #expect(viewModel.flowState == .review)
-        #expect(viewModel.screenshotModelIssue == .modelNotReady)
-        #expect(viewModel.draft.taskDrafts.isEmpty)
-        #expect(viewModel.draft.rawText == text)
-        #expect(!viewModel.canApply)
-        let id = viewModel.addTask()
-        var task = try #require(viewModel.draft.taskDrafts.first { $0.id == id })
-        task.title = "手动待办"
-        viewModel.updateTask(task)
-        #expect(viewModel.canApply)
-    }
-
-    @MainActor
-    @Test func pastedScreenshotWithNoActionReturnsToPasteWithFeedback() async throws {
-        let image = try #require(makeTestImage())
-        let viewModel = OCRImportViewModel(
-            recognizer: StubOCRTextRecognizer(result: .success("早上好")),
-            screenshotExtractor: StubOCRScreenshotTaskExtractor(tasks: [])
-        )
-
-        await viewModel.processImages([image], asScreenshots: true)
-
-        #expect(viewModel.flowState == .pasteScreenshot)
-        #expect(viewModel.errorMessage != nil)
-        #expect(viewModel.sourceImage === image)
-        #expect(!viewModel.canApply)
-    }
-
-    @MainActor
-    @Test func ocrImportRetryDoesNotRecreateAlreadySavedTasks() async throws {
-        let service = CapturingTaskApplicationService()
-        service.capturesCreates = true
-        service.failCreateCall = 2
-        let appContext = try makeOCRAppContext(taskApplicationService: service)
-        let viewModel = OCRImportViewModel()
-        viewModel.processText("买牛奶\n整理周报")
-
-        #expect(await viewModel.apply(to: appContext) == false)
-        #expect(viewModel.draft.taskDrafts.map(\.title) == ["整理周报"])
-        #expect(await viewModel.apply(to: appContext))
-        #expect(service.createdDrafts.map(\.title) == ["买牛奶", "整理周报"])
-    }
-
-    @MainActor
-    @Test func ocrViewModelUsesSingleTaskFlowForRecognition() async throws {
-        let image = try #require(makeTestImage())
-        let viewModel = OCRImportViewModel(
-            recognizer: StubOCRTextRecognizer(result: .success("""
-            信用卡商户:
-            - 客户经理对接名单
-            - 召开线下沙龙会
-            """))
-        )
-
-        await viewModel.processImage(image)
-
-        #expect(viewModel.flowState == .review)
-        #expect(viewModel.draft.status == .needsReview)
-        #expect(viewModel.draft.taskDrafts.count == 1)
-        #expect(viewModel.draft.taskDrafts.first?.title == "信用卡商户")
-        #expect(viewModel.draft.taskDrafts.first?.subtasks.map(\.title) == ["客户经理对接名单", "召开线下沙龙会"])
-    }
-
-    @MainActor
-    @Test func ocrViewModelCombinesMultipleSelectedImages() async throws {
-        let firstImage = try #require(makeTestImage())
-        let secondImage = try #require(makeTestImage())
-        let viewModel = OCRImportViewModel(
-            recognizer: StubOCRTextRecognizer(results: [
-                .success("买牛奶"),
-                .success("整理周报")
-            ])
-        )
-
-        await viewModel.processImages([firstImage, secondImage])
-
-        #expect(viewModel.flowState == .review)
-        #expect(viewModel.draft.status == .needsReview)
-        #expect(viewModel.draft.rawText == "买牛奶\n整理周报")
-        #expect(viewModel.draft.taskDrafts.map(\.title) == ["买牛奶", "整理周报"])
-    }
-
-    @Test func ocrReviewDetentPolicyStartsShortDraftAtMedium() {
-        let draft = OCRImportDraft(
-            rawText: "测试任务",
-            status: .needsReview,
-            taskDrafts: [OCRImportTaskDraft(title: "测试任务")]
-        )
-
-        #expect(
-            OCRReviewDetentPolicy.initialDetent(for: draft, availableHeight: 844)
-                == .medium
-        )
-    }
-
-    @Test func ocrReviewDetentPolicyStartsLongDraftAtLarge() {
-        let draft = OCRImportDraft(
-            rawText: "批量任务",
-            status: .needsReview,
-            taskDrafts: (0..<4).map { index in
-                OCRImportTaskDraft(
-                    title: "任务 \(index)",
-                    subtasks: (0..<2).map { OCRImportSubtaskDraft(title: "子任务 \($0)") }
-                )
-            }
-        )
-
-        #expect(
-            OCRReviewDetentPolicy.initialDetent(for: draft, availableHeight: 844)
-                == .large
-        )
-    }
-
-    @Test func ocrReviewDetentPolicyOnlyPromotesAutomatically() {
-        #expect(
-            OCRReviewDetentPolicy.resolvedDetent(
-                current: .medium,
-                measuredContentHeight: 500,
-                availableHeight: 844,
-                keyboardIsVisible: false
-            ) == .large
-        )
-        #expect(
-            OCRReviewDetentPolicy.resolvedDetent(
-                current: .large,
-                measuredContentHeight: 120,
-                availableHeight: 844,
-                keyboardIsVisible: false
-            ) == .large
-        )
-        #expect(
-            OCRReviewDetentPolicy.resolvedDetent(
-                current: .medium,
-                measuredContentHeight: 120,
-                availableHeight: 844,
-                keyboardIsVisible: true
-            ) == .large
-        )
-    }
-
-    @MainActor
-    @Test func ocrReviewSessionRetainsDraftAndDetectsUserChanges() {
-        let viewModel = OCRImportViewModel(recognizer: StubOCRTextRecognizer(result: .success("测试测试")))
-        viewModel.draft = OCRImportDraft(
-            rawText: "测试测试",
-            status: .needsReview,
-            taskDrafts: [OCRImportTaskDraft(title: "测试测试")]
-        )
-        let session = OCRReviewSession(viewModel: viewModel, availableHeight: 844)
-
-        #expect(session.viewModel === viewModel)
-        #expect(session.viewModel.draft.taskDrafts.first?.title == "测试测试")
-        #expect(session.hasUserChanges == false)
-
-        var updated = viewModel.draft.taskDrafts[0]
-        updated.title = "测试测试完整保存"
-        viewModel.updateTask(updated)
-
-        #expect(session.hasUserChanges)
-        #expect(session.viewModel.draft.taskDrafts.first?.title == "测试测试完整保存")
-    }
-
-    @MainActor
-    @Test func ocrApplyPreservesTaskAttributes() async throws {
-        let calendar = gregorianCalendar()
-        let dueAt = try #require(calendar.date(from: DateComponents(year: 2030, month: 6, day: 25, hour: 18, minute: 30)))
-        let remindAt = try #require(calendar.date(byAdding: .minute, value: -15, to: dueAt))
-        let taskApplicationService = CapturingTaskApplicationService()
-        taskApplicationService.capturesCreates = true
-        let appContext = try makeOCRAppContext(taskApplicationService: taskApplicationService)
-        let viewModel = OCRImportViewModel(recognizer: StubOCRTextRecognizer(result: .success("信用卡商户")))
-        viewModel.draft = OCRImportDraft(
-            rawText: "信用卡商户",
-            status: .needsReview,
-            taskDrafts: [
-                OCRImportTaskDraft(
-                    title: "信用卡商户",
-                    notes: "客户名单",
-                    dueAt: dueAt,
-                    hasExplicitTime: true,
-                    remindAt: remindAt,
-                    isUrgent: true,
-                    subtasks: [
-                        OCRImportSubtaskDraft(title: "客户经理对接名单"),
-                        OCRImportSubtaskDraft(title: "召开线下沙龙会", isSelected: false)
-                    ]
-                )
-            ]
-        )
-        viewModel.flowState = .review
-
-        let applied = await viewModel.apply(to: appContext)
-
-        #expect(applied)
-        let captured = try #require(taskApplicationService.createdDrafts.first)
-        #expect(captured.title == "信用卡商户")
-        #expect(captured.notes == "客户名单")
-        #expect(captured.dueAt == dueAt)
-        #expect(captured.hasExplicitTime)
-        #expect(captured.remindAt == remindAt)
-        #expect(captured.isUrgent)
-        #expect(captured.subtasks.map(\.title) == ["客户经理对接名单"])
     }
 
     @Test func homeTaskDateLabelUsesCreatedDateDueDateAndExplicitTime() throws {
@@ -2193,6 +1812,7 @@ struct TogetherTests {
         #expect(viewModel.detailDraft?.reminderRules.first?.timing == nil)
         #expect(viewModel.detailDraft?.reminderRules.first?.hour == 18)
         #expect(viewModel.detailDraft?.reminderRules.first?.minute == 30)
+        #expect(viewModel.detailDraft?.reminderRules.first?.reminderLeadMinutes == 15)
 
         viewModel.updateDraftTargetDay(.dayOfPeriod(5))
         viewModel.clearDraftTargetTime()
@@ -2201,6 +1821,22 @@ struct TogetherTests {
         #expect(viewModel.detailDraft?.reminderRules.first?.minute == nil)
         #expect(viewModel.detailDraft?.reminderRules.first?.reminderLeadMinutes == nil)
         #expect(viewModel.detailDraft?.reminderRules.first?.reminderDelivery == nil)
+    }
+
+    @Test func routineReminderClearKeepsTargetsAndCanBeCancelled() throws {
+        let rule = PeriodicReminderRule(timing: .dayOfPeriod(3), hour: 18, minute: 30, reminderLeadMinutes: 0)
+        let task = makePeriodicTask(title: "仅清除提醒", cycle: .weekly, reminderRules: [rule])
+        let viewModel = makeRoutinesViewModel()
+        viewModel.tasks = [task]
+        #expect(viewModel.presentDetailForMorph(task.id))
+        viewModel.updateDraftReminder(leadMinutes: nil)
+        let edited = try #require(viewModel.detailDraft?.reminderRules.first)
+        #expect(edited.timing == rule.timing)
+        #expect(edited.hour == 18 && edited.minute == 30)
+        #expect(edited.reminderLeadMinutes == nil && edited.reminderDelivery == nil)
+        viewModel.finishMorphDetail()
+        #expect(viewModel.presentDetailForMorph(task.id))
+        #expect(viewModel.detailDraft?.reminderRules.first == rule)
     }
 
     @Test func routineIndependentTargetClearsPersistOnlyAfterCollapse() async throws {
@@ -2716,6 +2352,10 @@ struct TogetherTests {
         #expect(viewModel.overdueSummaryEntries.map(\.id) == [overdue.id])
         #expect(viewModel.activeTimelineEntries.isEmpty)
         #expect(viewModel.activeTimelineSections.isEmpty)
+        #expect(viewModel.timelineEntry(for: overdue.id) == nil)
+        viewModel.presentItemDetail(overdue.id)
+        #expect(viewModel.detailEntry(for: overdue.id)?.title == overdue.title)
+        #expect(viewModel.detailDraft?.title == overdue.title)
     }
 
     @Test func overdueSummaryEntryPresentsOnlyWhileViewingToday() async throws {
@@ -4333,6 +3973,30 @@ struct TogetherTests {
         #expect(dateOnlyDraft.remindAt == nil)
     }
 
+    @Test func detailAttributeClearsKeepTheDateAndCanBeCancelled() async throws {
+        let calendar = Calendar.current
+        let due = try #require(calendar.date(from: DateComponents(year: 2030, month: 6, day: 20, hour: 18)))
+        let item = makeReminderTestItem(title: "清除属性", dueAt: due, hasExplicitTime: true, remindAt: due)
+        let repository = MockItemRepository(items: [item])
+        let viewModel = makeInlineDetailHomeViewModel(repository: repository)
+        await viewModel.reload()
+        viewModel.presentItemDetail(item.id)
+        viewModel.updateDraftReminder(nil)
+        let timeOnly = try #require(viewModel.inlineDetailDraft)
+        #expect(timeOnly.hasExplicitTime && timeOnly.dueAt == due)
+        #expect(timeOnly.remindAt == nil)
+        viewModel.dismissItemDetail()
+        viewModel.presentItemDetail(item.id)
+        #expect(viewModel.inlineDetailDraft?.remindAt == due)
+        viewModel.clearDraftDueTime()
+        let dayOnly = try #require(viewModel.inlineDetailDraft)
+        #expect(dayOnly.dueAt == calendar.startOfDay(for: due))
+        #expect(!dayOnly.hasExplicitTime && dayOnly.remindAt == nil)
+        viewModel.dismissItemDetail()
+        let stored = try #require(try await repository.fetchItem(itemID: item.id))
+        #expect(stored.dueAt == due && stored.hasExplicitTime && stored.remindAt == due)
+    }
+
     @Test func dateTimePickerScheduleAppliesExplicitReminderOffsetAtomically() async throws {
         let calendar = Calendar.current
         let item = makeReminderTestItem(
@@ -4781,7 +4445,7 @@ private func makeCompletedHistoryViewModel(
 }
 
 @MainActor
-private func makeOCRAppContext(
+private func makeTestAppContext(
     taskApplicationService: CapturingTaskApplicationService,
     userProfileRepository: UserProfileRepositoryProtocol? = nil,
     cloudImportConvergenceDelays: [Duration] = [.milliseconds(800), .seconds(4)]
@@ -5101,50 +4765,6 @@ private final class DeletionTestReminderScheduler: ReminderSchedulerProtocol {
     func requestAlarmAuthorization() async throws -> RoutineAlarmAuthorizationStatus { .authorized }
     func periodicAlarmAuthorizationStatus() async -> RoutineAlarmAuthorizationStatus { .authorized }
     func requestPeriodicAlarmAuthorization() async throws -> RoutineAlarmAuthorizationStatus { .authorized }
-}
-
-private nonisolated struct StubOCRScreenshotTaskExtractor: OCRScreenshotTaskExtracting {
-    let tasks: [OCRScreenshotTaskCandidate]?
-    var issue: OCRScreenshotModelIssue = .generationFailed
-
-    func extract(from text: String) async throws -> [OCRScreenshotTaskCandidate] {
-        guard let tasks else { throw issue }
-        return tasks
-    }
-}
-
-private actor StubOCRTextRecognizer: OCRTextRecognizing {
-    private var results: [Result<String, Error>]
-
-    init(result: Result<String, Error>) {
-        self.results = [result]
-    }
-
-    init(results: [Result<String, Error>]) {
-        self.results = results
-    }
-
-    func recognizeText(in image: UIImage) async throws -> String {
-        if results.count > 1 {
-            return try results.removeFirst().get()
-        }
-        guard let result = results.first else {
-            throw StubOCRTextRecognizerError.missingResult
-        }
-        return try result.get()
-    }
-}
-
-private enum StubOCRTextRecognizerError: Error {
-    case missingResult
-}
-
-private func makeTestImage() -> UIImage? {
-    let renderer = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12))
-    return renderer.image { context in
-        UIColor.white.setFill()
-        context.fill(CGRect(x: 0, y: 0, width: 12, height: 12))
-    }
 }
 
 private func gregorianCalendar() -> Calendar {

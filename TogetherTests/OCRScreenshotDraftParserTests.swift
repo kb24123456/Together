@@ -16,7 +16,6 @@ struct OCRScreenshotDraftParserTests {
         #expect(task.title == "送狗洗澡")
         #expect(task.dueAt == date(2026, 11, 29))
         #expect(!task.hasExplicitTime)
-        #expect(task.remindAt == nil)
     }
 
     @Test func resolvesAWeekdayFromTheAssociatedMessageDateAndPreservesClockTime() throws {
@@ -89,7 +88,6 @@ struct OCRScreenshotDraftParserTests {
         #expect(task.dueAt == date(2025, 9, 15))
         #expect(task.notes == "一早")
         #expect(!task.hasExplicitTime)
-        #expect(!task.isSelected)
     }
 
     @Test func fallbackRejectsChatterAndDoesNotInventAMonthForDayOfMonth() throws {
@@ -111,7 +109,7 @@ struct OCRScreenshotDraftParserTests {
         #expect(tasks.first?.dueAt == nil)
     }
 
-    private func parse(_ source: String, date dueDate: String?, time: String? = nil, messageDate: String? = nil) throws -> [OCRImportTaskDraft] {
+    private func parse(_ source: String, date dueDate: String?, time: String? = nil, messageDate: String? = nil) throws -> [ScreenshotSuggestion] {
         try OCRScreenshotDraftParser.tasks(
             from: [OCRScreenshotTaskCandidate(
                 title: "送狗洗澡", sourceText: source, dateText: dueDate, timeText: time, messageDateText: messageDate
