@@ -462,7 +462,7 @@ final class HomeViewModel {
         guard isBatchSelecting == false,
               isPerformingSnooze == false,
               isBatchProcessing == false,
-              let item = primaryIncompleteTimelineItems.first(where: { $0.id == itemID })
+              let item = item(for: itemID), isPrimaryIncomplete(item)
         else { return false }
         let targetDay = ChineseWorkdayCalendar.nextWorkday(after: .now, calendar: .current)
         return plannedDay(for: item) < targetDay
@@ -490,7 +490,7 @@ final class HomeViewModel {
             return overdueSummaryEntries.contains(where: { $0.id == itemID }) && canDeleteItem(itemID)
         }
         guard let anchorDay = batchSelectionAnchorDay,
-              let item = primaryIncompleteTimelineItems.first(where: { $0.id == itemID })
+              let item = item(for: itemID), isPrimaryIncomplete(item)
         else { return false }
         let targetDay = ChineseWorkdayCalendar.nextWorkday(after: .now, calendar: .current)
         return plannedDay(for: item) == anchorDay && plannedDay(for: item) < targetDay
@@ -1049,12 +1049,18 @@ final class HomeViewModel {
         }
     }
 
-    func completeItem(_ itemID: UUID, trigger: CompletionTrigger = .inlineControl) async {
-        guard let spaceID = sessionStore.currentSpace?.id, let actorID = sessionStore.currentUser?.id else { return }
+    @discardableResult
+    func completeItem(_ itemID: UUID, trigger: CompletionTrigger = .inlineControl) async -> Bool {
+        guard let spaceID = sessionStore.currentSpace?.id, let actorID = sessionStore.currentUser?.id else { return false }
         let referenceDate = selectedDate
         let occurrenceKey = occurrenceKey(for: itemID, on: referenceDate)
-        guard completingOccurrenceKeys.contains(occurrenceKey) == false else { return }
+        guard completingOccurrenceKeys.contains(occurrenceKey) == false else { return false }
         completingOccurrenceKeys.insert(occurrenceKey)
+        defer {
+            completingOccurrenceKeys.remove(occurrenceKey)
+            animatingCompletionOccurrenceKeys.remove(occurrenceKey)
+            animatingReopeningOccurrenceKeys.remove(occurrenceKey)
+        }
         let wasCompleted = items.first(where: { $0.id == itemID }).map {
             isTimelineCompleted($0, on: referenceDate)
         }
@@ -1127,13 +1133,11 @@ final class HomeViewModel {
             }
             emitTaskMutation(spaceID: spaceID)
             await reconcileHomeItems(spaceID: spaceID)
+            return true
         } catch {
             presentOperationError("任务状态更新失败，请重试。")
+            return false
         }
-
-        completingOccurrenceKeys.remove(occurrenceKey)
-        animatingCompletionOccurrenceKeys.remove(occurrenceKey)
-        animatingReopeningOccurrenceKeys.remove(occurrenceKey)
     }
 
     func isAnimatingCompletion(for itemID: UUID, on referenceDate: Date) -> Bool {
@@ -1426,7 +1430,7 @@ final class HomeViewModel {
     }
 
     var completedEntryCount: Int {
-        sortedItemsForTimeline.filter(isTimelineCompleted).count
+        items.count(where: isTimelineCompleted)
     }
 
     var todayCompletedEntryCount: Int {
@@ -1438,11 +1442,11 @@ final class HomeViewModel {
     }
 
     var overdueEntryCount: Int {
-        return incompleteTimelineItems.filter { $0.isOverdue(on: selectedDate, calendar: calendar) }.count
+        items.count(where: isOverdueTimelineItem)
     }
 
     var showsOverdueCapsule: Bool {
-        isViewingToday && overdueEntryCount > 0
+        isViewingToday && items.contains(where: isOverdueTimelineItem)
     }
 
     var overdueCapsuleTitle: String {
@@ -1463,7 +1467,8 @@ final class HomeViewModel {
     }
 
     var activeTimelineSections: [HomeTimelineSection] {
-        makeActiveTimelineSections(from: primaryIncompleteTimelineItems)
+        // Each section has its own stable ordering. Avoid a full sort before grouping.
+        return makeActiveTimelineSections(from: items.filter(isPrimaryIncomplete))
     }
 
     var completedTimelineEntries: [HomeTimelineEntry] {
@@ -1484,7 +1489,7 @@ final class HomeViewModel {
     }
 
     var hasAnyTimelineEntriesForSelectedDate: Bool {
-        sortedItemsForTimeline.isEmpty == false
+        !items.isEmpty
     }
 
     var timelineEntryIDs: [UUID] {
@@ -1729,29 +1734,27 @@ final class HomeViewModel {
         item.completionDate(on: selectedDate, calendar: calendar) ?? item.completedAt
     }
 
-    private var visibleTimelineItems: [Item] {
-        sortedItemsForTimeline.filter(shouldDisplayInCurrentTimeline)
+    private func isOverdueTimelineItem(_ item: Item) -> Bool {
+        shouldDisplayInCurrentTimeline(item) && item.isOverdue(on: selectedDate, calendar: calendar)
     }
 
-    private var incompleteTimelineItems: [Item] {
-        visibleTimelineItems.filter { !isCompleted($0, on: selectedDate) }
+    private func isPrimaryIncomplete(_ item: Item) -> Bool {
+        shouldDisplayInCurrentTimeline(item) && !isCompleted(item, on: selectedDate)
+            && !(isViewingToday && item.isOverdue(on: selectedDate, calendar: calendar))
     }
 
     private var overdueTimelineItems: [Item] {
         guard isViewingToday else { return [] }
-        return incompleteTimelineItems.filter { $0.isOverdue(on: selectedDate, calendar: calendar) }
+        return sortedItemsForTimeline.filter(isOverdueTimelineItem)
     }
 
     private var primaryIncompleteTimelineItems: [Item] {
-        guard showsOverdueCapsule else { return incompleteTimelineItems }
-        return incompleteTimelineItems.filter {
-            $0.isOverdue(on: selectedDate, calendar: calendar) == false
-        }
+        sortedItemsForTimeline.filter(isPrimaryIncomplete)
     }
 
     private var completedTimelineItems: [Item] {
-        return Array(visibleTimelineItems
-            .filter(isTimelineCompleted)
+        return Array(items
+            .filter { shouldDisplayInCurrentTimeline($0) && isTimelineCompleted($0) }
             .sorted { lhs, rhs in
                 let lhsCompletedAt = completionTimestamp(for: lhs) ?? .distantPast
                 let rhsCompletedAt = completionTimestamp(for: rhs) ?? .distantPast

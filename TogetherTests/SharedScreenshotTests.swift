@@ -9,6 +9,20 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct SharedScreenshotTests {
+    @Test func galleryPreviewRequiresMatchingTaskSizeAndThumbnail() throws {
+        let registry = ScreenshotTileRegistry()
+        let id = UUID()
+        let pixels = CGSize(width: 120, height: 180)
+        let image = UIGraphicsImageRenderer(size: pixels).image { _ in }
+        let data = try #require(image.pngData())
+        registry.storePreview(image, for: id, pixels: pixels, thumbnail: data)
+        #expect(registry.preview(for: id, pixels: pixels, thumbnail: data) === image)
+        #expect(registry.preview(for: UUID(), pixels: pixels, thumbnail: data) == nil)
+        #expect(registry.preview(for: id, pixels: .zero, thumbnail: data) == nil)
+        #expect(registry.preview(for: id, pixels: pixels, thumbnail: Data()) == nil)
+        #expect(registry.thumbnail(data)?.size == UIImage(data: data)?.size)
+    }
+
     @Test func peekUsesTheOverlayOriginAcrossScrolledTabContent() throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -33,6 +47,71 @@ struct SharedScreenshotTests {
         #expect(viewport.frame(of: thumbnail) == CGRect(x: 28, y: -22, width: 346, height: 150))
         image.removeFromSuperview()
         #expect(viewport.frame(of: thumbnail) == nil)
+    }
+
+    @Test func galleryPositionAndTaskIdentityStayTogether() throws {
+        let ids = [UUID(), UUID(), UUID()]
+        var revealed: [UUID] = []
+        let gallery = ScreenshotGalleryPages(
+            ids: ids, registry: ScreenshotTileRegistry(), calendar: .current,
+            reveal: { revealed.append($0) }
+        )
+        func peek(_ id: UUID) -> ScreenshotPeek? {
+            ScreenshotPeek(taskID: id, source: ScreenshotBackdropSource(), radius: 18, thumbnail: UIImage(), gallery: gallery)
+        }
+        #expect(peek(UUID()) == nil)
+        let selection = try #require(peek(ids[1]))
+        #expect(selection.currentIndex == 1 && selection.currentID == ids[1])
+        let identity = Set([selection])
+        let entries = ids.map { id in
+            GalleryTask(task: Item(id: id, creatorID: UUID(), title: "截图", status: .inProgress,
+                                   createdAt: .now, updatedAt: .now, isDraft: false))
+        }
+        gallery.registry.update(entries)
+        selection.settle(at: 1)
+        #expect(revealed.isEmpty)
+        selection.settle(at: 2)
+        selection.settle(at: -1)
+        selection.settle(at: ids.count)
+        #expect(identity.contains(selection))
+        #expect(revealed == [ids[2]])
+        #expect(selection.entry == entries[2])
+        gallery.registry.visibleIDs.insert(ids[1])
+        selection.settle(at: 1)
+        #expect(revealed == [ids[2]])
+        gallery.registry.refresh(entries[0], for: ids[1])
+        #expect(selection.entry == entries[1])
+        gallery.registry.refresh(nil, for: ids[2])
+        #expect(selection.entry == entries[1])
+        selection.settle(at: 2)
+        #expect(selection.entry == nil)
+        #expect(revealed == [ids[2]])
+        #expect(selection.currentID == ids[2] && selection.initialIndex == 1)
+    }
+
+    @Test func screenshotSummaryIncludesAllImagesAndZero() {
+        #expect(ScreenshotHeading.summary(total: 6, pending: 5) == "6 张 · 5 项未完成")
+        #expect(ScreenshotHeading.summary(total: 0, pending: 0) == "0 张 · 0 项未完成")
+    }
+
+    @Test func screenshotHeadingUsesLocalAdditionDayAndMinuteAcrossYearBoundary() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Shanghai"))
+        let now = try #require(calendar.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: 0, minute: 5)))
+        let today = ScreenshotHeading(added: now, now: now, calendar: calendar)
+        #expect(today.title == "今天" && today.subtitle == "00:05 加入")
+        let yesterday = ScreenshotHeading(added: now.addingTimeInterval(-600), now: now, calendar: calendar)
+        #expect(yesterday.title == "昨天" && yesterday.subtitle == "23:55 加入")
+        let older = ScreenshotHeading(added: now.addingTimeInterval(-172800), now: now, calendar: calendar)
+        #expect(older.title == "2026年12月30日" && older.subtitle == "星期三 · 00:05 加入")
+    }
+
+    @Test func galleryShowsPositionOnlyForMultipleImages() {
+        let now = Date()
+        let heading = ScreenshotHeading(added: now, now: now, calendar: .current)
+        #expect(heading.subtitle(index: 0, count: 1) == heading.subtitle)
+        #expect(heading.subtitle(index: 0, count: 7) == heading.subtitle + " · 1/7")
+        #expect(heading.subtitle(index: 6, count: 7) == heading.subtitle + " · 7/7")
     }
 
     @Test func dragLocksHorizontalPagingAndZoomedReading() {
@@ -222,6 +301,42 @@ struct SharedScreenshotTests {
         let thumbnail = try #require(UIImage(data: attachment.thumbnail)?.cgImage)
         #expect(image.width == 200 && image.height == 300)
         #expect(thumbnail.width == 160 && thumbnail.height == 240)
+    }
+
+    @Test func cancelledGalleryReturnKeepsItsPageAndReadingArea() throws {
+        let schema = Schema([PersistentTaskScreenshot.self])
+        let store = try ModelContainer(for: schema, configurations: ModelConfiguration(
+            schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        let entry = GalleryTask(task: Item(id: UUID(), creatorID: UUID(), title: "截图", status: .inProgress,
+                                           createdAt: .now, updatedAt: .now, isDraft: false))
+        let gallery = ScreenshotGalleryPages(
+            ids: [entry.id], registry: ScreenshotTileRegistry(), calendar: .current,
+            reveal: { _ in }
+        )
+        gallery.registry.update([entry])
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 90, height: 160)).image { _ in }
+        let item = try #require(ScreenshotPeek(taskID: entry.id, source: ScreenshotBackdropSource(),
+                                               radius: 18, thumbnail: image, gallery: gallery))
+        let browser = ScreenshotBrowser(item: item, container: store) { Issue.record("意外关闭截图") }
+        defer { browser.stopViewing() }
+        let frame = CGRect(x: 0, y: 0, width: 390, height: 680)
+        browser.view.frame = frame
+        browser.beginAppearanceTransition(true, animated: false)
+        browser.view.layoutIfNeeded()
+        browser.endAppearanceTransition()
+        let pager = try #require(browser.view.subviews.flatMap(\.subviews).compactMap { $0 as? ScreenshotPager }.first)
+        let page = try #require(pager.current)
+        #expect(page.bounds.size == browser.view.safeAreaLayoutGuide.layoutFrame.size)
+
+        browser.beginAppearanceTransition(false, animated: true)
+        browser.view.frame.size.height += 60
+        browser.view.layoutIfNeeded()
+        #expect(pager.current === page && page.bounds.size == frame.size)
+        browser.beginAppearanceTransition(true, animated: true)
+        browser.view.frame = frame
+        browser.endAppearanceTransition()
+        browser.view.layoutIfNeeded()
+        #expect(pager.current === page && page.bounds.size == browser.view.safeAreaLayoutGuide.layoutFrame.size)
     }
 
     @Test func peekLoadsOnlyTheRequestedTasksImage() async throws {

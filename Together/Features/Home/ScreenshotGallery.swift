@@ -1,9 +1,8 @@
 import SwiftData
 import SwiftUI
 import TogetherCore
-import UniformTypeIdentifiers
 
-private struct GalleryTask: Identifiable {
+struct GalleryTask: Identifiable, Equatable {
     let task: Item
     var id: UUID { task.id }
     var completed: Bool { task.completedAt != nil || task.status == .completed }
@@ -11,19 +10,20 @@ private struct GalleryTask: Identifiable {
 
 private struct GalleryDay: Identifiable {
     let id: Date
-    let tasks: [GalleryTask]
+    var tasks: [GalleryTask]
 }
 
 struct ScreenshotGallery: View {
     let viewModel: HomeViewModel
-    let filter: ScreenshotFilter
     @Binding var scroll: UUID?
+    let zoomNamespace: Namespace.ID
     let detailTransition: Namespace.ID?
     let onOpen: (TaskDetailRoute) -> Void
     @Environment(AppContext.self) private var appContext
     @Environment(\.taskScreenshots) private var attachments
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.calendar) private var calendar
+    @Environment(\.screenshotSummary) private var summary
     @State private var registry = ScreenshotTileRegistry()
     @State private var deleting: GalleryTask?
     @State private var reviewing: GalleryTask?
@@ -39,35 +39,30 @@ struct ScreenshotGallery: View {
     }
 
     private func gallery(_ tasks: [GalleryTask]) -> some View {
-        let visible = tasks.filter { filter.includes(completed: $0.completed) }
-        let days = Dictionary(grouping: visible) { calendar.startOfDay(for: $0.task.createdAt) }
-            .sorted { $0.key > $1.key }
-            .map { GalleryDay(id: $0.key, tasks: $0.value) }
+        // GalleryQuery already orders by creation time, newest first.
+        var grouped: [GalleryDay] = []
+        for entry in tasks {
+            let date = calendar.startOfDay(for: entry.task.createdAt)
+            if grouped.last?.id != date { grouped.append(GalleryDay(id: date, tasks: [])) }
+            grouped[grouped.count - 1].tasks.append(entry)
+        }
+        let days = grouped
         return GeometryReader { proxy in
             let inset = AppTheme.spacing.xl
             let width = max(1, proxy.size.width - 2 * inset)
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 24) {
-                        Text(filter == .all
-                             ? "\(tasks.count) 张 · \(tasks.filter { !$0.completed }.count) 项未完成"
-                             : "\(filter.title) · \(visible.count) 张")
-                            .font(AppTheme.typography.hierarchy(.supporting, weight: .medium))
-                            .foregroundStyle(AppTheme.colors.bodySecondary)
-                            .id("gallery-top")
-
                         if let error = viewModel.operationErrorMessage {
                             Button { viewModel.dismissOperationError() } label: {
                                 Label(error, systemImage: "xmark.circle")
                             }
                         }
-                        if visible.isEmpty {
+                        if tasks.isEmpty {
                             ContentUnavailableView(
-                                tasks.isEmpty ? "还没有截图" : "没有\(filter.title)的截图",
+                                "还没有截图",
                                 systemImage: "photo.on.rectangle",
-                                description: Text(tasks.isEmpty
-                                    ? "截屏后分享给「一二」，或使用「截屏记待办」快捷指令。"
-                                    : "可以在右上角切换筛选条件。")
+                                description: Text("截屏后分享给「一二」，或使用「截屏记待办」快捷指令。")
                             )
                             .padding(.top, 72)
                         }
@@ -75,19 +70,25 @@ struct ScreenshotGallery: View {
                             section(day, blocks: blocks(for: day, width: width), width: width)
                         }
                     }
+                    .id("gallery-top")
                     .scrollTargetLayout()
                     .padding(.horizontal, inset)
                     .padding(.top, 6)
                     .padding(.bottom, 36)
                 }
+                .onChange(of: ScreenshotHeading.summary(total: tasks.count,
+                                                       pending: tasks.count(where: { !$0.completed })), initial: true) { _, value in
+                    summary.wrappedValue = value
+                }
+                .onChange(of: tasks, initial: true) { _, tasks in registry.update(tasks) }
                 .environment(\.screenshotGalleryPages, ScreenshotGalleryPages(
-                    ids: visible.map(\.id), registry: registry
+                    ids: tasks.map(\.id), registry: registry, calendar: calendar
                 ) { id in
                     // Lazy rows are keyed by their first task, including stacked and paired tiles.
                     for day in days {
                         guard let offset = day.tasks.firstIndex(where: { $0.id == id }),
                               let row = blocks(for: day, width: width).last(where: { $0.id <= offset }) else { continue }
-                        reader.scrollTo(day.tasks[row.id].id, anchor: .center)
+                        scroll = day.tasks[row.id].id
                         break
                     }
                 })
@@ -97,7 +98,6 @@ struct ScreenshotGallery: View {
                     guard appContext.router.currentSurface == .screenshots else { return }
                     withAnimation(reduceMotion ? nil : .smooth) { reader.scrollTo("gallery-top", anchor: .top) }
                 }
-                .onChange(of: filter) { _, _ in reader.scrollTo("gallery-top", anchor: .top) }
             }
         }
         .alert("删除待办和截图？", isPresented: Binding(
@@ -124,7 +124,7 @@ struct ScreenshotGallery: View {
 
     private func blocks(for day: GalleryDay, width: CGFloat) -> [ScreenshotCanvas.Block] {
         let aspects = day.tasks.map { entry -> CGFloat in
-            guard let data = attachments[entry.id]?.thumbnail, let size = UIImage(data: data)?.size,
+            guard let data = attachments[entry.id]?.thumbnail, let size = registry.thumbnail(data)?.size,
                   size.height > 0 else { return 1 }
             return size.width / size.height
         }
@@ -175,7 +175,13 @@ struct ScreenshotGallery: View {
                                       : AnyLayout(HStackLayout(alignment: .top, spacing: ScreenshotCanvas.gap))
         return layout {
             TaskScreenshotButton(taskID: item.id, size: size, radius: 18, title: item.title)
-                .id(item.id)
+                .matchedTransitionSource(id: item.id, in: zoomNamespace) {
+                    $0.clipShape(.rect(cornerRadius: 18))
+                }
+                .onScrollVisibilityChange(threshold: 0.1) { visible in
+                    if visible { registry.visibleIDs.insert(item.id) }
+                    else { registry.visibleIDs.remove(item.id) }
+                }
                 .saturation(done ? 0.52 : 1)
                 .contentShape(.contextMenuPreview, .rect(cornerRadius: 18))
                 .contextMenu {
@@ -185,44 +191,18 @@ struct ScreenshotGallery: View {
                             Task { await viewModel.snoozeItemToTomorrow(item.id) }
                         }
                     }
-                    if let store = appContext.container.modelContainer {
-                        ShareLink(item: GalleryImage(id: item.id, store: store), preview: SharePreview("截图")) {
-                            Label("分享截图", systemImage: "square.and.arrow.up")
-                        }
-                    }
                     Button("删除待办和截图", systemImage: "trash", role: .destructive) { deleting = entry }
                 }
-            HStack(alignment: .top, spacing: 0) {
-                Button { toggle(entry) } label: {
-                    Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                        .font(.title3)
-                        .foregroundStyle(done ? AppTheme.colors.warmAccent : AppTheme.colors.bodySecondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel(done ? "恢复待办，\(item.title)" : "完成待办，\(item.title)")
-                Button {
-                    if done { reviewing = entry } else { edit(item) }
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title)
-                            .font(AppTheme.typography.hierarchy(.supporting, weight: .semibold))
-                            .foregroundStyle(done ? AppTheme.colors.bodySecondary : AppTheme.colors.title)
-                            .strikethrough(done)
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                        Text(done ? "已完成" : schedule(item))
-                            .font(.caption)
-                            .foregroundStyle(!done && item.isOverdue(on: .now, calendar: calendar) ? AppTheme.colors.warmText : AppTheme.colors.bodySecondary)
-                    }
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .taskDetailMatchedTransitionSource(.todo(item.id), in: detailTransition, isEnabled: !done)
-            }
+            ScreenshotTaskCaption(entry: entry, schedule: schedule(item), detailTransition: detailTransition,
+                                  toggle: { toggle(entry) }, open: { showTask(entry) })
         }
         .buttonStyle(.plain)
         .frame(width: sideWidth ?? size.width, alignment: .leading)
+    }
+
+    private func showTask(_ entry: GalleryTask) {
+        guard appContext.router.currentSurface == .screenshots, !appContext.sessionStore.isAppLocked else { return }
+        if entry.completed { reviewing = entry } else { edit(entry.task) }
     }
 
     private func edit(_ item: Item) {
@@ -263,8 +243,50 @@ struct ScreenshotGallery: View {
 
 }
 
+private struct ScreenshotTaskCaption: View {
+    let entry: GalleryTask
+    let schedule: String
+    var detailTransition: Namespace.ID?
+    let toggle: () -> Void
+    let open: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.calendar) private var calendar
+
+    var body: some View {
+        let item = entry.task
+        let done = entry.completed
+        HStack(alignment: .top, spacing: 0) {
+            Button(action: toggle) {
+                Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(done ? AppTheme.colors.warmAccent : AppTheme.colors.bodySecondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(done ? "恢复待办，\(item.title)" : "完成待办，\(item.title)")
+            Button(action: open) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(AppTheme.typography.hierarchy(.supporting, weight: .semibold))
+                        .foregroundStyle(done ? AppTheme.colors.bodySecondary : AppTheme.colors.title)
+                        .strikethrough(done)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    Text(done ? "已完成" : schedule)
+                        .font(.caption)
+                        .foregroundStyle(!done && item.isOverdue(on: .now, calendar: calendar) ? AppTheme.colors.warmText : AppTheme.colors.bodySecondary)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .taskDetailMatchedTransitionSource(.todo(item.id), in: detailTransition, isEnabled: !done)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 // The home query deliberately omits prior completions. Join only the current space's attached tasks.
-private struct GalleryQuery<Content: View>: View {
+struct GalleryQuery<Content: View>: View {
     @Query private var records: [PersistentItem]
     let content: ([GalleryTask]) -> Content
 
@@ -275,22 +297,5 @@ private struct GalleryQuery<Content: View>: View {
 
     var body: some View {
         content(records.map { GalleryTask(task: $0.domainModel()) })
-    }
-}
-
-private nonisolated struct GalleryImage: Transferable {
-    let id: UUID
-    let store: ModelContainer
-
-    static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(exportedContentType: .jpeg) { value in
-            let id = value.id
-            var query = FetchDescriptor<PersistentTaskScreenshot>(predicate: #Predicate { $0.taskID == id })
-            query.fetchLimit = 1
-            guard let image = try ModelContext(value.store).fetch(query).first?.image else {
-                throw CocoaError(.fileReadNoSuchFile)
-            }
-            return image
-        }
     }
 }

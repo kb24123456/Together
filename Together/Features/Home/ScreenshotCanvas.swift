@@ -1,21 +1,5 @@
 import Foundation
 
-nonisolated enum ScreenshotFilter: String, CaseIterable {
-    case all, pending, completed
-
-    var title: String {
-        switch self {
-        case .all: "全部"
-        case .pending: "未完成"
-        case .completed: "已完成"
-        }
-    }
-
-    func includes(completed: Bool) -> Bool {
-        self == .all || (self == .completed) == completed
-    }
-}
-
 /// Each block consumes consecutive images in capture order. Sizes describe the image only.
 nonisolated struct ScreenshotCanvas {
     static let gap: CGFloat = 10

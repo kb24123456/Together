@@ -5,7 +5,8 @@ import UIKit
 extension EnvironmentValues {
     @Entry var isScreenshotEditorPresented = false
     @Entry var taskScreenshots: [UUID: PersistentTaskScreenshot] = [:]
-    @Entry fileprivate var screenshotPeek: Binding<ScreenshotPeek?> = .constant(nil)
+    @Entry var screenshotPeek: Binding<ScreenshotPeek?> = .constant(nil)
+    @Entry var screenshotSummary: Binding<String> = .constant("")
     @Entry var screenshotGalleryPages: ScreenshotGalleryPages?
 }
 
@@ -37,7 +38,11 @@ struct ScreenshotTimelineContext<Content: View>: View {
 }
 
 @Observable
-final class ScreenshotPeek: Identifiable {
+final class ScreenshotPeek: Identifiable, Hashable {
+    // Paging changes the zoom source, never the navigation identity.
+    nonisolated static func == (lhs: ScreenshotPeek, rhs: ScreenshotPeek) -> Bool { lhs === rhs }
+    nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+
     let id = UUID()
     let ids: [UUID]
     let initialIndex: Int
@@ -45,22 +50,30 @@ final class ScreenshotPeek: Identifiable {
     let sourceRadius: CGFloat
     let thumbnail: UIImage
     let gallery: ScreenshotGalleryPages?
-    var currentID: UUID
+    private(set) var currentIndex: Int
+    var currentID: UUID { ids[currentIndex] }
+    var zoomed = false
+    var paging = false
+    var entry: GalleryTask? { gallery?.registry.tasks[currentID] }
 
-    init(taskID: UUID, source: ScreenshotBackdropSource, radius: CGFloat, thumbnail: UIImage,
-         gallery: ScreenshotGalleryPages?) {
+    func settle(at index: Int) {
+        guard ids.indices.contains(index), currentIndex != index else { return }
+        currentIndex = index
+        if let gallery, entry != nil, !gallery.registry.visibleIDs.contains(currentID) {
+            gallery.reveal(currentID)
+        }
+    }
+
+    init?(taskID: UUID, source: ScreenshotBackdropSource, radius: CGFloat, thumbnail: UIImage,
+          gallery: ScreenshotGalleryPages?) {
         self.source = source
         sourceRadius = radius
         self.thumbnail = thumbnail
         self.gallery = gallery
-        currentID = taskID
         ids = gallery?.ids ?? [taskID]
-        initialIndex = ids.firstIndex(of: taskID) ?? 0
-    }
-
-    var currentSource: ScreenshotBackdropSource? {
-        if let gallery { return gallery.registry.tiles[currentID] }
-        return source
+        guard let index = ids.firstIndex(of: taskID) else { return nil }
+        initialIndex = index
+        currentIndex = initialIndex
     }
 
     // Fetch and decode at display resolution without passing a live SwiftData model across actors.
@@ -97,36 +110,38 @@ struct TaskScreenshotButton: View {
     @Environment(\.modelContext) private var context
 
     var body: some View {
-        if let data = screenshots[taskID]?.thumbnail, let thumbnail = UIImage(data: data) {
+        if let data = screenshots[taskID]?.thumbnail,
+           let thumbnail = gallery?.registry.thumbnail(data) ?? UIImage(data: data) {
             Button {
                 guard selection.wrappedValue == nil, thumbnailAnchor.anchor?.window != nil else { return }
+                guard let peek = ScreenshotPeek(taskID: taskID, source: thumbnailAnchor, radius: radius,
+                                                thumbnail: canvasImage ?? thumbnail, gallery: gallery) else { return }
                 HomeInteractionFeedback.selection()
-                selection.wrappedValue = ScreenshotPeek(taskID: taskID, source: thumbnailAnchor, radius: radius,
-                                                       thumbnail: canvasImage ?? thumbnail, gallery: gallery)
+                selection.wrappedValue = peek
             } label: {
                 Image(uiImage: canvasImage ?? thumbnail).resizable().scaledToFill()
                     .frame(width: size.width, height: size.height)
                     .clipShape(.rect(cornerRadius: radius, style: .continuous))
                     .contentShape(Rectangle())
-                    .opacity(selection.wrappedValue?.currentID == taskID ? 0 : 1)
+                    .opacity(gallery == nil && selection.wrappedValue?.currentID == taskID ? 0 : 1)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(title.map { "查看截图，\($0)" } ?? "查看待办截图")
             .frame(width: size.width, height: size.height)
             .background { ScreenshotBackdropAnchor(source: thumbnailAnchor) }
-            .onAppear { gallery?.registry.tiles[taskID] = thumbnailAnchor }
             .task(id: size) {
                 guard size.width > 56 else { return }
                 let pixels = CGSize(width: size.width * displayScale, height: size.height * displayScale)
-                let image = await ScreenshotPeek.loadImage(taskID: taskID, container: context.container, size: pixels)
-                if !Task.isCancelled { canvasImage = image }
-            }
-            .onDisappear {
-                canvasImage = nil
-                if gallery?.registry.tiles[taskID] === thumbnailAnchor {
-                    gallery?.registry.tiles[taskID] = nil
+                if let cached = gallery?.registry.preview(for: taskID, pixels: pixels, thumbnail: data) {
+                    canvasImage = cached
+                    return
                 }
+                guard let image = await ScreenshotPeek.loadImage(taskID: taskID, container: context.container, size: pixels),
+                      !Task.isCancelled else { return }
+                gallery?.registry.storePreview(image, for: taskID, pixels: pixels, thumbnail: data)
+                canvasImage = image
             }
+            .onDisappear { canvasImage = nil }
         }
     }
 }
@@ -142,7 +157,8 @@ struct ScreenshotPeekLayer: ViewModifier {
         let hidden = phase != .active || appContext.sessionStore.isAppLocked || editing
         content
             .environment(\.screenshotPeek, $selection)
-            .accessibilityHidden(selection != nil)
+            .allowsHitTesting(selection == nil || selection?.gallery != nil)
+            .accessibilityHidden(selection != nil && selection?.gallery == nil)
             .background {
                 ScreenshotPresenter(selection: $selection, container: context.container)
                     .allowsHitTesting(false)

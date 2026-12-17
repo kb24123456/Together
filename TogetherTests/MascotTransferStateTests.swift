@@ -124,6 +124,43 @@ import UIKit
 
 @MainActor
 struct MascotNativeTransferTests {
+    @Test func galleryKeepsOneArtworkWhenBothToolbarSlotsDisappearOrReturn() {
+        let fixture = TransferWindowFixture()
+        defer { fixture.removeFromWindow() }
+        let visual = fixture.visual
+        let host = GalleryMascotContainer(frame: fixture.window.bounds)
+        host.onLayout = { [weak visual] in visual?.galleryHostChanged($0) }
+        fixture.window.addSubview(host)
+        let artwork = visual.artwork
+        let origin = fixture.home.frame
+        #expect(artwork.superview === host)
+        expectSameFrame(artwork.convert(artwork.bounds, to: fixture.window), origin)
+
+        visual.unregister(fixture.home)
+        fixture.home.removeFromSuperview()
+        visual.update(rive: nil, animatedArtwork: false, staticAsset: "MascotIdle",
+                      playbackAllowed: false, motionAllowed: false, visible: true)
+        #expect(artwork.superview === host && !artwork.isHidden)
+
+        // The incoming toolbar may still have a transient zoom transform.
+        let detail = MascotAnchorView(surface: .home)
+        detail.frame = origin.offsetBy(dx: -60, dy: 90)
+        fixture.window.addSubview(detail)
+        visual.register(detail)
+        expectSameFrame(artwork.convert(artwork.bounds, to: fixture.window), origin)
+        fixture.window.addSubview(fixture.home)
+        visual.register(fixture.home)
+        visual.unregister(detail)
+        detail.removeFromSuperview()
+        #expect(artwork.superview === host)
+        #expect(artworkCount(in: fixture.window) == 1)
+        expectSameFrame(artwork.convert(artwork.bounds, to: fixture.window), origin)
+
+        host.removeFromSuperview()
+        #expect(artwork.superview === fixture.home)
+        #expect(artworkCount(in: fixture.window) == 1)
+    }
+
     @Test func oneArtworkKeepsItsIdentityThroughLiftDockAndReturn() {
         let fixture = TransferWindowFixture()
         defer { fixture.removeFromWindow() }

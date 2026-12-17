@@ -25,6 +25,8 @@ final class ScreenshotPager: UIScrollView {
 
 final class ScreenshotPage: UIScrollView, UIScrollViewDelegate {
     let picture = UIImageView()
+    var onZoom: ((Bool) -> Void)?
+    private var enlarged = false
     private var loading: Task<Void, Never>?
     private let status = UILabel()
     private let id: UUID
@@ -96,6 +98,7 @@ final class ScreenshotPage: UIScrollView, UIScrollViewDelegate {
         setZoomScale(1, animated: false)
         setContentOffset(.zero, animated: false)
         centerPicture()
+        updateZoomState()
     }
 
     func drag(_ velocity: CGPoint) -> ScreenshotViewerLayout.Drag {
@@ -132,6 +135,14 @@ final class ScreenshotPage: UIScrollView, UIScrollViewDelegate {
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centerPicture()
+        updateZoomState()
+    }
+
+    private func updateZoomState() {
+        let next = zoomScale > 1.001
+        guard next != enlarged else { return }
+        enlarged = next
+        onZoom?(next)
     }
 
     private func centerPicture() {

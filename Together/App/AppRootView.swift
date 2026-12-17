@@ -45,8 +45,8 @@ struct HomeRootContent: View {
     @State private var pendingCreatedTaskReveal: TaskCreationDestination?
     @State private var activeTaskDetailPresentation: TaskDetailPresentation?
     @State private var screenshotPeek: ScreenshotPeek?
-    @AppStorage("together.screenshots.filter") private var screenshotFilter = ScreenshotFilter.all
-    @State private var showsScreenshotHelp = false
+    @State private var screenshotSummary = ""
+    @Namespace private var galleryTransition
     @Namespace private var screenshotDetailTransition
     @State private var isWeeklyReviewMenuPresented = false
     @State private var weeklyReviewMenuSourceFrame: CGRect = .zero
@@ -70,7 +70,7 @@ struct HomeRootContent: View {
         MascotContext(
             isVisible: isHomeSurfaceVisible
                 && scenePhase == .active
-                && screenshotPeek == nil
+                && (screenshotPeek == nil || galleryItem != nil)
                 && !isWeeklyReviewMenuPresented
                 && !appContext.homeViewModel.isOverdueSheetPresented
                 && !appContext.homeViewModel.isWeeklyCompletedSheetPresented
@@ -93,19 +93,23 @@ struct HomeRootContent: View {
         ZStack {
             NavigationStack(path: $rootNavigationPath) {
                 rootSurfaceView()
+                    .modifier(HomeBottomBar(
+                        visible: !appContext.homeViewModel.isBatchSelecting,
+                        enabled: isHomeSurfaceVisible && screenshotPeek == nil && !isWeeklyReviewMenuPresented,
+                        creationTransition: taskCreationTransition, create: createTask
+                    ))
                     .modifier(ScreenshotPeekLayer(selection: $screenshotPeek))
                     .allowsHitTesting(activeTaskDetailPresentation == nil)
                     .toolbar {
-                        if #available(iOS 26.0, *) {
-                            topToolbar(router: router)
-                                .sharedBackgroundVisibility(.hidden)
-                        } else {
-                            topToolbar(router: router)
-                        }
+                        topToolbar(router: router)
                         batchToolbar()
                     }
-                    .toolbarBackground(.hidden, for: .navigationBar)
+                    .modifier(HomeTitleAlignment())
+                    .environment(\.screenshotSummary, $screenshotSummary)
                     .navigationBarTitleDisplayMode(.inline)
+                    .navigationDestination(item: galleryBinding) { item in
+                        ScreenshotGalleryDetail(item: item, namespace: galleryTransition, mascot: mascotSession)
+                    }
                     .navigationDestination(for: AppRootRoute.self) { route in
                         switch route {
                         case .profile:
@@ -121,6 +125,13 @@ struct HomeRootContent: View {
                             )
                         }
                     }
+            }
+            .overlay {
+                if displayedRootSurface == .screenshots {
+                    GalleryMascotHost(session: mascotSession)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
             .blur(radius: weeklyReviewBackgroundBlurRadius)
             .animation(weeklyReviewMenuAnimation, value: isWeeklyReviewMenuPresented)
@@ -147,13 +158,11 @@ struct HomeRootContent: View {
         let router = appContext.router
 
         presentedRootContent
-        .alert("如何添加截图", isPresented: $showsScreenshotHelp) {
-            Button("知道了", role: .cancel) {}
-        } message: {
-            Text("截屏后点分享，选择「一二」并添加到今天。也可以在快捷指令中依次添加「截屏」和「截屏记待办」，裁切后确认保存。")
-        }
         .onChange(of: isHomeSurfaceVisible) { _, visible in
             if !visible { screenshotPeek = nil }
+        }
+        .onChange(of: galleryItem?.id) { _, id in
+            if id != nil { mascotSession.cancelUpdateNotice() }
         }
         .onChange(of: router.isProfilePresented) { _, isPresented in
             guard isPresented else { return }
@@ -168,6 +177,7 @@ struct HomeRootContent: View {
             }
         }
         .onChange(of: router.rootResetRevision) { _, _ in
+            screenshotPeek = nil
             rootNavigationPath = NavigationPath()
         }
         .onChange(of: router.composerRequestRevision) { _, _ in
@@ -188,10 +198,16 @@ struct HomeRootContent: View {
             if homeMascotContext.isVisible && !mascotSession.isEditing { presentPendingUpdateFeedback() }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { invalidateUpdateAttention() }
+            if phase != .active {
+                screenshotPeek = nil
+                invalidateUpdateAttention()
+            }
         }
         .onChange(of: appContext.sessionStore.isAppLocked) { _, isLocked in
-            if isLocked { invalidateUpdateAttention() }
+            if isLocked {
+                screenshotPeek = nil
+                invalidateUpdateAttention()
+            }
         }
         .onChange(of: displayedRootSurface) { _, _ in
             screenshotPeek = nil
@@ -234,20 +250,14 @@ struct HomeRootContent: View {
         HomeView(
             viewModel: appContext.homeViewModel,
             routinesViewModel: appContext.routinesViewModel,
-            screenshotFilter: screenshotFilter,
             screenshotDetailTransition: screenshotDetailTransition,
-            isRootSurfaceVisible: isHomeSurfaceVisible,
+            galleryTransition: galleryTransition,
+            isRootSurfaceVisible: isHomeSurfaceVisible && galleryItem == nil,
             isScreenshotPeekPresented: screenshotPeek != nil,
             isWeeklyReviewMenuPresented: $isWeeklyReviewMenuPresented,
             weeklyReviewMenuSourceFrame: $weeklyReviewMenuSourceFrame,
             weeklyReviewMenuFocus: $weeklyReviewMenuFocus,
-            onCreateTask: {
-                guard isHomeSurfaceVisible, screenshotPeek == nil, !isWeeklyReviewMenuPresented,
-                      !appContext.homeViewModel.isBatchSelecting else { return }
-                HomeInteractionFeedback.selection()
-                openComposer(displayedRootSurface.composer)
-            },
-            taskCreationTransition: taskCreationTransition,
+            onCreateTask: createTask,
             taskDetailTransition: taskDetailTransition,
             onOpenTaskDetail: openTaskDetail,
             onCompletedHistoryTapped: { filter in
@@ -259,6 +269,23 @@ struct HomeRootContent: View {
         .simultaneousGesture(
             DragGesture(minimumDistance: 10).onEnded { _ in recordHomeMascotActivity() }
         )
+    }
+
+    private var galleryItem: ScreenshotPeek? {
+        screenshotPeek?.gallery == nil ? nil : screenshotPeek
+    }
+
+    private var galleryBinding: Binding<ScreenshotPeek?> {
+        Binding(get: { galleryItem }, set: { value in
+            if value != nil || galleryItem != nil { screenshotPeek = value }
+        })
+    }
+
+    private func createTask() {
+        guard isHomeSurfaceVisible, screenshotPeek == nil, !isWeeklyReviewMenuPresented,
+              !appContext.homeViewModel.isBatchSelecting else { return }
+        HomeInteractionFeedback.selection()
+        openComposer(displayedRootSurface.composer)
     }
 
     private func refreshHomeMascotContext() {
@@ -426,69 +453,33 @@ struct HomeRootContent: View {
 
     @ToolbarContentBuilder
     private func topToolbar(router: AppRouter) -> some ToolbarContent {
-        if displayedRootSurface == .today, appContext.homeViewModel.isBatchSelecting {
-            ToolbarItem(placement: .topBarLeading) {
+        let surface = displayedRootSurface
+        let hidden = mascotSession.isShowingUpdateNotice
+
+        ToolbarItem(placement: .topBarLeading) {
+            if displayedRootSurface == .today, appContext.homeViewModel.isBatchSelecting {
                 Button("取消") {
                     appContext.homeViewModel.cancelBatchSelection()
                 }
                 .disabled(appContext.homeViewModel.isBatchProcessing)
                 .accessibilityIdentifier("together.batch-snooze.cancel")
-            }
-        } else {
-            ToolbarItem(placement: .topBarLeading) {
-                Text(displayedRootSurface.tabTitle)
-                    .font(.title.bold())
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .accessibilityAddTraits(.isHeader)
-                    .contentTransition(.opacity)
-                    .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.16), value: displayedRootSurface)
-                    .accessibilityIdentifier("together.home.title")
-                    .opacity(mascotSession.isShowingUpdateNotice ? 0 : 1)
-                    .accessibilityHidden(mascotSession.isShowingUpdateNotice || screenshotPeek != nil)
-                    .frame(minHeight: 44)
-            }
-        }
-
-        if displayedRootSurface == .screenshots {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Picker("筛选", selection: $screenshotFilter) {
-                        ForEach(ScreenshotFilter.allCases, id: \.self) { filter in
-                            Text(filter.title).tag(filter)
-                        }
-                    }
-                    Button("如何添加截图", systemImage: "questionmark.circle") { showsScreenshotHelp = true }
-                } label: {
-                    Image(systemName: screenshotFilter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                        .frame(width: 44, height: 44)
+            } else {
+                Button("设置", systemImage: "gearshape") {
+                    guard screenshotPeek == nil else { return }
+                    HomeInteractionFeedback.selection()
+                    openProfile(router: router)
                 }
-                .accessibilityLabel("筛选截图")
-                .accessibilityValue(screenshotFilter.title)
-                .opacity(mascotSession.isShowingUpdateNotice ? 0 : 1)
-                .disabled(mascotSession.isShowingUpdateNotice)
+                .labelStyle(.iconOnly)
+                .accessibilityIdentifier("together.home.settings")
+                .opacity(hidden ? 0 : 1)
+                .disabled(hidden)
+                .accessibilityHidden(hidden)
             }
         }
+        .sharedBackgroundVisibility(hidden ? .hidden : .automatic)
 
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                HomeInteractionFeedback.selection()
-                refreshHomeMascotContext()
-                homeMascot.requestAcknowledgement()
-                openProfile(router: router)
-            } label: {
-                BrandMascotView(session: mascotSession, surface: .home, diameter: 40)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(mascotSession.isShowingUpdateNotice)
-            .accessibilityHidden(mascotSession.isShowingUpdateNotice)
-            .accessibilityLabel("打开个人页")
-            .accessibilityHint("查看个人资料和设置")
-            .accessibilityIdentifier("together.brand-mascot.profile")
-        }
+        HomeToolbarTitle(title: surface.tabTitle, subtitle: surface == .screenshots ? screenshotSummary : nil,
+                         mascot: mascotSession, hidden: hidden)
     }
 
     @ToolbarContentBuilder
@@ -654,7 +645,7 @@ struct HomeRootContent: View {
     }
 
     private func presentPendingUpdateFeedback() {
-        guard homeMascotContext.isVisible else { return }
+        guard homeMascotContext.isVisible, galleryItem == nil else { return }
         let todoFeedback = appContext.homeViewModel.consumeUpdateFeedback()
         let periodicFeedback = appContext.routinesViewModel.consumeUpdateFeedback()
         guard let feedback = displayedRootSurface == .routines ? periodicFeedback : todoFeedback else { return }
@@ -761,5 +752,55 @@ struct HomeRootContent: View {
         case .periodic(let id):
             appContext.routinesViewModel.revealCommittedTaskCreation(id)
         }
+    }
+}
+
+struct HomeTitleAlignment: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 27.2, *) {
+            content.toolbarTitleAlignment(.center)
+        } else {
+            content
+        }
+    }
+}
+
+struct HomeToolbarTitle: ToolbarContent {
+    let title: String
+    let subtitle: String?
+    let mascot: MascotPlaybackSession
+    let hidden: Bool
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .title) {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("together.home.title")
+                .contentTransition(.opacity)
+                .opacity(hidden ? 0 : 1)
+                .accessibilityHidden(hidden)
+        }
+        if let subtitle {
+            ToolbarItem(placement: .subtitle) {
+                Text(subtitle)
+                    .font(.footnote)
+                    .lineLimit(1)
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.opacity)
+                    .opacity(hidden ? 0 : 1)
+                    .accessibilityHidden(hidden)
+                    .accessibilityIdentifier("together.home.subtitle")
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            BrandMascotView(session: mascot, surface: .home, diameter: 40)
+                .frame(width: 44, height: 44)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .sharedBackgroundVisibility(.hidden)
     }
 }

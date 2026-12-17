@@ -247,7 +247,7 @@ final class RoutinesViewModel {
         case failure
         case allEmpty
         case cycleEmpty
-        case content
+        case content([PeriodicTask])
     }
 
     var taskStreamPresentation: TaskStreamPresentation {
@@ -261,7 +261,8 @@ final class RoutinesViewModel {
                 return .allEmpty
             }
         }
-        return currentTasks.isEmpty ? .cycleEmpty : .content
+        let rows = currentTasks
+        return rows.isEmpty ? .cycleEmpty : .content(rows)
     }
 
     func dismissOperationError() {
@@ -473,11 +474,11 @@ final class RoutinesViewModel {
     }
 
     func sortedTasks(for cycle: PeriodicCycle) -> [PeriodicTask] {
-        tasks
-            .filter { $0.cycle == cycle && isDeferred($0, referenceDate: referenceDate) == false }
+        let periodKey = PeriodicCycleCalculator.periodKey(for: cycle, date: referenceDate, calendar: calendar)
+        return activeTasks(for: cycle, referenceDate: referenceDate)
             .sorted { lhs, rhs in
-                let lhsCompleted = isCompleted(lhs)
-                let rhsCompleted = isCompleted(rhs)
+                let lhsCompleted = lhs.isCompleted(forPeriodKey: periodKey)
+                let rhsCompleted = rhs.isCompleted(forPeriodKey: periodKey)
                 if lhsCompleted != rhsCompleted { return !lhsCompleted }
                 return lhs.sortOrder < rhs.sortOrder
             }

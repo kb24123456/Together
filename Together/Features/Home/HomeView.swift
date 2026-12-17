@@ -99,20 +99,18 @@ struct HomeView: View {
     @Environment(AppContext.self) private var appContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Bindable var viewModel: HomeViewModel
     @Bindable var routinesViewModel: RoutinesViewModel
     private var currentSurface: RootSurface { appContext.router.currentSurface }
-    var screenshotFilter = ScreenshotFilter.all
     var screenshotDetailTransition: Namespace.ID?
     @State private var screenshotScroll: UUID?
+    let galleryTransition: Namespace.ID
     var isRootSurfaceVisible = true
     var isScreenshotPeekPresented = false
     @Binding var isWeeklyReviewMenuPresented: Bool
     @Binding var weeklyReviewMenuSourceFrame: CGRect
     @AccessibilityFocusState.Binding var weeklyReviewMenuFocus: HomeWeeklyReviewMenuFocus?
     let onCreateTask: () -> Void
-    let taskCreationTransition: Namespace.ID
     let taskDetailTransition: Namespace.ID
     let onOpenTaskDetail: (TaskDetailRoute) -> Void
     let onCompletedHistoryTapped: (CompletedHistoryFilter) -> Void
@@ -125,8 +123,6 @@ struct HomeView: View {
     @State private var timelinePosition = ScrollPosition(edge: .top)
     @State private var timelineDateBarSelection = HomeTimelineDateBarSelection()
     @State private var timelineDateBarBoundaryMaxY: CGFloat = 0
-    @State private var tabMotion: HomeTabMotion = .idle
-    @State private var pendingTabRetap: RootSurface?
     @State private var modeTaskRowsPresented = false
     @State private var deletingTaskIDs: Set<UUID> = []
 
@@ -143,9 +139,7 @@ struct HomeView: View {
                 isParticleMotionSuppressed: isAmbientParticleMotionSuppressed,
                 isSurfaceVisible: isRootSurfaceVisible && currentSurface != .screenshots
             )
-            GeometryReader { geometry in
-                homeTabs(in: geometry)
-            }
+            homeTabs
         }
         .font(AppTheme.typography.body)
         .task {
@@ -227,8 +221,6 @@ struct HomeView: View {
             isCompletedSectionVisible = true
         }
         .onDisappear {
-            tabMotion = .idle
-            pendingTabRetap = nil
             modeTaskRowsPresented = true
             isWeeklyReviewMenuPresented = false
             viewModel.cancelBatchSelection()
@@ -331,27 +323,11 @@ struct HomeView: View {
 
     private func activateTab(_ tab: RootSurface) {
         guard isRootSurfaceVisible, !hidesTabBar, !isWeeklyReviewMenuPresented else { return }
-        let previous = currentSurface
-        // A second tap can arrive before the new page has a scroll reader.
-        if tab == previous, case .leaving = tabMotion {
-            pendingTabRetap = tab
-            return
-        }
-        pendingTabRetap = nil
         appContext.router.selectTab(tab)
-        guard previous != currentSurface else { return }
-        tabMotion = tabMotion.selecting(currentSurface, from: previous)
     }
 
-    private func homeTabs(in geometry: GeometryProxy) -> some View {
-        let page = tabMotion.page(for: currentSurface)
-        let duration = tabMotion.duration(reduceMotion: reduceMotion)
-        let animation: Animation? = switch tabMotion {
-        case .idle: .easeOut(duration: duration)
-        case .leaving: .easeIn(duration: duration)
-        case .entering: nil
-        }
-        return TabView(selection: Binding(get: { page }, set: activateTab)) {
+    private var homeTabs: some View {
+        TabView(selection: Binding(get: { currentSurface }, set: activateTab)) {
             ForEach(RootSurface.allCases, id: \.self) { surface in
                 Tab(value: surface) {
                     tabPage(surface)
@@ -363,36 +339,6 @@ struct HomeView: View {
             }
         }
         .tabViewStyle(.tabBarOnly)
-        .animation(animation) { content in
-            content
-                .offset(y: tabMotion.offset(reduceMotion: reduceMotion))
-                .opacity(tabMotion == .idle ? 1 : 0)
-        }
-        .allowsHitTesting(page == currentSurface)
-        .accessibilityHidden(page != currentSurface)
-        .task(id: tabMotion) { [phase = tabMotion] in
-            guard !Task.isCancelled, tabMotion == phase else { return }
-            switch phase {
-            case .idle:
-                if let pending = pendingTabRetap {
-                    pendingTabRetap = nil
-                    if pending == currentSurface { activateTab(pending) }
-                }
-            case .leaving:
-                do { try await Task.sleep(for: .seconds(duration)) } catch { return }
-                guard !Task.isCancelled, tabMotion == phase else { return }
-                tabMotion = .entering
-            case .entering:
-                tabMotion = .idle
-            }
-        }
-        .safeAreaBar(edge: .bottom, spacing: 0) {
-            if !viewModel.isBatchSelecting {
-                homeBottomBar(in: geometry)
-                    .allowsHitTesting(!isScreenshotPeekPresented)
-                    .accessibilityHidden(isScreenshotPeekPresented)
-            }
-        }
     }
 
     @ViewBuilder
@@ -404,7 +350,7 @@ struct HomeView: View {
             routinesModeContent
         case .screenshots:
             ScreenshotGallery(
-                viewModel: viewModel, filter: screenshotFilter, scroll: $screenshotScroll,
+                viewModel: viewModel, scroll: $screenshotScroll, zoomNamespace: galleryTransition,
                 detailTransition: screenshotDetailTransition, onOpen: onOpenTaskDetail
             )
             .onScrollPhaseChange { _, phase in
@@ -414,49 +360,45 @@ struct HomeView: View {
         }
     }
 
-    private func homeBottomBar(in geometry: GeometryProxy) -> some View {
-        let diameter = HomeTabBarLayout.diameter
-        let bottom = geometry.safeAreaInsets.bottom
-        var cornerRadius: CGFloat = 0
-        if #available(iOS 27.0, *) {
-            let bounds = CGRect(x: 0, y: 0, width: geometry.size.width, height: geometry.size.height + bottom)
-            if let radii = geometry.concentricCornerRadii(in: bounds) {
-                cornerRadius = max(radii.bottomLeading, radii.bottomTrailing)
-            }
-        }
-        let layout = HomeTabBarLayout(width: geometry.size.width, bottomSafeArea: bottom,
-                                      cornerRadius: cornerRadius, compactHeight: verticalSizeClass == .compact)
-        return HStack(alignment: .center, spacing: HomeTabBarLayout.spacing) {
-            HomeTabBar(layout: layout, selection: currentSurface, onSelect: activateTab)
+    // Share one projection across the header, lazy sections and row animations.
+    // Its lifetime is one render so date and reminder changes need no cache invalidation.
+    private struct TimelineContent {
+        let sections: [HomeTimelineSection]
+        let sectionIDs: [String]
+        let completed: [HomeTimelineEntry]
+        let overdueCount: Int
+        let wave: HomeModeTimelineWaveSequence
 
-            Button(action: onCreateTask) {
-                Image(systemName: "plus")
-                    .font(.system(size: 23, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
-            }
-            .controlSize(.extraLarge)
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.circle)
-            .tint(.black)
-            .frame(width: diameter, height: diameter)
-            .matchedTransitionSource(id: TaskCreationTransitionSource.addButton, in: taskCreationTransition) {
-                $0.clipShape(.rect(cornerRadius: diameter / 2))
-            }
-            .accessibilityIdentifier("together.bottom-toolbar.add")
-            .accessibilityLabel(currentSurface == .routines ? "新建定期任务" : "新建待办")
+        var isEmpty: Bool { sections.isEmpty && completed.isEmpty && overdueCount == 0 }
+
+        func dateBarSection(for id: String?) -> HomeTimelineSection? {
+            guard let id else { return sections.first }
+            return sections.first { $0.id == id } ?? sections.first
         }
-        .padding(.bottom, layout.bottomPadding)
-        .frame(maxWidth: .infinity)
-        .background(AppTheme.colors.gradientBottom, ignoresSafeAreaEdges: [.horizontal, .bottom])
-        // Keep the system soft edge above the controls, outside their opaque backing.
-        .padding(.top, verticalSizeClass == .compact
-                 ? AppTheme.hierarchy.spacing.component
-                 : AppTheme.hierarchy.spacing.section)
+
+        @MainActor init(_ model: HomeViewModel) {
+            sections = model.activeTimelineSections
+            sectionIDs = sections.map(\.id)
+            completed = model.completedTimelineEntries
+            overdueCount = model.isViewingToday ? model.overdueEntryCount : 0
+            let showsWeeklySummary: Bool
+            if #available(iOS 26.0, *) {
+                showsWeeklySummary = sections.isEmpty && model.hasWeeklyCompletedEntries
+            } else {
+                showsWeeklySummary = model.hasWeeklyCompletedEntries
+            }
+            wave = HomeModeTimelineWaveSequence(
+                activeTaskIDs: sections.flatMap { $0.entries.map(\.itemID) },
+                completedTaskIDs: completed.map(\.itemID),
+                includesWeeklyCompletedSummary: showsWeeklySummary,
+                includesDateHeader: !sections.isEmpty
+            )
+        }
     }
 
     private var tasksContent: some View {
-        ZStack(alignment: .top) {
+        let timeline = TimelineContent(viewModel)
+        return ZStack(alignment: .top) {
             if showsStartupRestorePlaceholder {
                 ScrollView {
                     startupRestorePlaceholder
@@ -476,10 +418,10 @@ struct HomeView: View {
             } else if viewModel.items.isEmpty,
                       case .failed = viewModel.loadState {
                 homeLoadFailureState
-            } else if hasDisplayedTimelineEntries == false {
+            } else if timeline.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: AppTheme.spacing.md) { // normalized 14→16
-                        timelineSection
+                        emptyTimelineSection
                     }
                     .padding(.horizontal, AppTheme.spacing.xl)
                     .padding(.top, AppTheme.spacing.md) // normalized 14→16
@@ -493,7 +435,7 @@ struct HomeView: View {
                 .transition(timelineTransition)
             } else {
                 ScrollViewReader { scrollProxy in
-                    timelineList(scrollProxy: scrollProxy)
+                    timelineList(timeline, scrollProxy: scrollProxy)
                         .id("timeline-\(viewModel.selectedDateKey)")
                         .transition(timelineTransition)
                         .onReceive(NotificationCenter.default.publisher(for: .openTaskFromNudge)) { notif in
@@ -677,40 +619,34 @@ struct HomeView: View {
         onInteractionChanged?(isRootSurfaceVisible && phase != .idle)
     }
 
-    private func timelineList(scrollProxy: ScrollViewProxy) -> some View {
-        standardTimelineList(scrollProxy: scrollProxy)
-    }
-
-    private func standardTimelineList(scrollProxy: ScrollViewProxy) -> some View {
-        standardTimelineForeground(scrollProxy: scrollProxy)
-    }
-
-    private func standardTimelineForeground(scrollProxy: ScrollViewProxy) -> some View {
+    private func timelineList(_ timeline: TimelineContent, scrollProxy: ScrollViewProxy) -> some View {
         VStack(spacing: 0) {
-            if #unavailable(iOS 26.0), viewModel.showsOverdueCapsule {
-                overdueSummaryButton
+            if #unavailable(iOS 26.0), timeline.overdueCount > 0 {
+                overdueSummaryButton(count: timeline.overdueCount)
                     .zIndex(2)
             }
 
             ZStack(alignment: .topLeading) {
                 if #available(iOS 26.0, *) {
                     timelineScrollView(
+                        timeline,
                         scrollProxy: scrollProxy,
                         usesDateBar: true
                     )
                         .safeAreaBar(edge: .top, alignment: .leading, spacing: 0) {
                             VStack(spacing: 0) {
-                                if viewModel.showsOverdueCapsule {
-                                    overdueSummaryButton
+                                if timeline.overdueCount > 0 {
+                                    overdueSummaryButton(count: timeline.overdueCount)
                                 }
-                                if let section = displayedTimelineDateBarSection {
-                                    timelineDateBar(section)
+                                if let section = timeline.dateBarSection(for: timelineDateBarSelection.activeSectionID) {
+                                    timelineDateBar(section, waveSequence: timeline.wave)
                                 }
                             }
                         }
                         .applySoftScrollEdgeTransition()
                 } else {
                     timelineScrollView(
+                        timeline,
                         scrollProxy: scrollProxy,
                         usesDateBar: false
                     )
@@ -718,7 +654,7 @@ struct HomeView: View {
                 }
             }
             .coordinateSpace(name: HomeTimelineFocusCoordinateSpace.name)
-            .onChange(of: displayedActiveSections.map(\.id), initial: true) { _, sectionIDs in
+            .onChange(of: timeline.sectionIDs, initial: true) { _, sectionIDs in
                 var selection = timelineDateBarSelection
                 selection.reconcile(sectionIDs: sectionIDs)
                 guard selection != timelineDateBarSelection else { return }
@@ -727,7 +663,7 @@ struct HomeView: View {
         }
     }
 
-    private var overdueSummaryButton: some View {
+    private func overdueSummaryButton(count: Int) -> some View {
         Button {
             HomeInteractionFeedback.selection()
             viewModel.presentOverdueSheet()
@@ -737,7 +673,7 @@ struct HomeView: View {
                     .font(AppTheme.typography.hierarchy(.supporting, weight: .semibold))
                     .foregroundStyle(AppTheme.colors.body.opacity(0.86))
 
-                Text(verbatim: String(viewModel.overdueEntryCount))
+                Text(verbatim: String(count))
                     .font(AppTheme.typography.hierarchy(.supporting, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(AppTheme.colors.overdueAccent)
@@ -747,38 +683,39 @@ struct HomeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(HomeOverdueSummaryButtonStyle())
-        .animation(timelineDateBarContentAnimation, value: viewModel.overdueEntryCount)
+        .animation(timelineDateBarContentAnimation, value: count)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("当前已逾期 \(viewModel.overdueEntryCount) 项")
+        .accessibilityLabel("当前已逾期 \(count) 项")
         .accessibilityHint("打开逾期任务列表")
     }
 
     private func timelineScrollView(
+        _ timeline: TimelineContent,
         scrollProxy: ScrollViewProxy,
         usesDateBar: Bool
     ) -> some View {
-        let waveSequence = homeModeTimelineWaveSequence
+        let waveSequence = timeline.wave
         return ScrollView {
             LazyVStack(
                 alignment: .leading,
                 spacing: 0,
                 pinnedViews: usesDateBar ? [] : [.sectionHeaders]
             ) {
-                ForEach(displayedActiveSections) { section in
+                ForEach(timeline.sections) { section in
                     Section {
                         timelineRows(
                             section.entries,
-                            section: section,
+                            waveSequence: waveSequence,
                             rowTransition: activeRowTransition,
                             scrollProxy: scrollProxy
                         )
                     } header: {
-                        timelineSectionHeader(section, usesDateBar: usesDateBar)
+                        timelineSectionHeader(section, timeline: timeline, usesDateBar: usesDateBar)
                     }
                 }
 
-                if displayedCompletedEntries.isEmpty == false {
-                    todayCompletedHeader
+                if timeline.completed.isEmpty == false {
+                    todayCompletedHeader(count: timeline.completed.count)
                         .padding(
                             EdgeInsets(
                                 top: AppTheme.hierarchy.spacing.component,
@@ -796,15 +733,15 @@ struct HomeView: View {
                             value: modeTaskRowsPresented
                         )
 
-                    completedTimelineSection(scrollProxy: scrollProxy)
+                    completedTimelineSection(timeline, scrollProxy: scrollProxy)
                 }
 
-                if displaysWeeklyCompletedFallback {
+                if timeline.wave.includesWeeklyCompletedSummary {
                     completedVisibilityButton
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(
                             EdgeInsets(
-                                top: displayedCompletedEntries.isEmpty
+                                top: timeline.completed.isEmpty
                                     ? AppTheme.hierarchy.spacing.component
                                     : AppTheme.hierarchy.spacing.related,
                                 leading: timelineRowHorizontalInset,
@@ -820,7 +757,7 @@ struct HomeView: View {
                             ),
                             value: modeTaskRowsPresented
                         )
-                } else if displayedCompletedEntries.isEmpty {
+                } else if timeline.completed.isEmpty {
                     Color.clear
                         .frame(height: max(64, timelineBottomInset))
                 }
@@ -842,9 +779,10 @@ struct HomeView: View {
     @ViewBuilder
     private func timelineSectionHeader(
         _ section: HomeTimelineSection,
+        timeline: TimelineContent,
         usesDateBar: Bool
     ) -> some View {
-        if usesDateBar, section.id == displayedActiveSections.first?.id {
+        if usesDateBar, section.id == timeline.sections.first?.id {
             EmptyView()
         } else if usesDateBar {
             timelineSectionHeaderLayout(section)
@@ -858,18 +796,17 @@ struct HomeView: View {
                     selection.setCrossed(
                         hasCrossedDateBar,
                         sectionID: section.id,
-                        sectionIDs: displayedActiveSections.map(\.id)
+                        sectionIDs: timeline.sectionIDs
                     )
                     guard selection != timelineDateBarSelection else { return }
                     timelineDateBarSelection = selection
                 }
         } else {
-            timelineSectionHeader(section)
+            timelineSectionHeader(section, timeline: timeline)
         }
     }
 
-    private func timelineDateBar(_ section: HomeTimelineSection) -> some View {
-        let waveSequence = homeModeTimelineWaveSequence
+    private func timelineDateBar(_ section: HomeTimelineSection, waveSequence: HomeModeTimelineWaveSequence) -> some View {
         return Group {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 0) {
@@ -1001,9 +938,9 @@ struct HomeView: View {
     }
 
     @ViewBuilder
-    private func timelineSectionHeader(_ section: HomeTimelineSection) -> some View {
-        if section.id == displayedActiveSections.first?.id {
-            let waveSequence = homeModeTimelineWaveSequence
+    private func timelineSectionHeader(_ section: HomeTimelineSection, timeline: TimelineContent) -> some View {
+        if section.id == timeline.sections.first?.id {
+            let waveSequence = timeline.wave
             timelineSectionHeaderLayout(section)
                 .homeModeTaskWave(progress: modeTaskRowsPresented ? 1 : 0)
                 .animation(
@@ -1058,74 +995,30 @@ struct HomeView: View {
     }
 
     @ViewBuilder
-    private func completedTimelineSection(scrollProxy: ScrollViewProxy) -> some View {
+    private func completedTimelineSection(_ timeline: TimelineContent, scrollProxy: ScrollViewProxy) -> some View {
         timelineRows(
-            displayedCompletedEntries,
+            timeline.completed,
+            waveSequence: timeline.wave,
             rowTransition: completedRowTransition,
             sectionVisibility: CompletedSectionVisibility(
                 isVisible: isCompletedSectionVisible,
-                count: displayedCompletedEntries.count
+                count: timeline.completed.count
             ),
             scrollProxy: scrollProxy
         )
-    }
-
-    private var displayedActiveSections: [HomeTimelineSection] {
-        viewModel.activeTimelineSections
-    }
-
-    private var displayedTimelineDateBarSection: HomeTimelineSection? {
-        guard let activeSectionID = timelineDateBarSelection.activeSectionID else {
-            return displayedActiveSections.first
-        }
-        return displayedActiveSections.first(where: { $0.id == activeSectionID })
-            ?? displayedActiveSections.first
-    }
-
-    private var displayedCompletedEntries: [HomeTimelineEntry] {
-        viewModel.completedTimelineEntries
-    }
-
-    private var homeModeTimelineWaveSequence: HomeModeTimelineWaveSequence {
-        HomeModeTimelineWaveSequence(
-            activeTaskIDs: displayedActiveSections.flatMap { section in
-                section.entries.map(\.itemID)
-            },
-            completedTaskIDs: displayedCompletedEntries.map(\.itemID),
-            includesWeeklyCompletedSummary: displaysWeeklyCompletedFallback,
-            includesDateHeader: displayedTimelineDateBarSection != nil
-        )
-    }
-
-    private var hasDisplayedTimelineEntries: Bool {
-        displayedActiveSections.contains { $0.entries.isEmpty == false }
-            || displayedCompletedEntries.isEmpty == false
-            || viewModel.showsOverdueCapsule
-    }
-
-    private var displayedHasWeeklyCompletedEntries: Bool {
-        viewModel.hasWeeklyCompletedEntries
     }
 
     private var displayedWeeklyCompletedEntryCount: Int {
         viewModel.weeklyCompletedEntryCount
     }
 
-    private var displaysWeeklyCompletedFallback: Bool {
-        guard displayedHasWeeklyCompletedEntries else { return false }
-        if #available(iOS 26.0, *) {
-            return displayedTimelineDateBarSection == nil
-        }
-        return true
-    }
-
-    private var todayCompletedHeader: some View {
+    private func todayCompletedHeader(count: Int) -> some View {
         HStack(spacing: AppTheme.hierarchy.spacing.related) {
             Text("今天已完成")
                 .font(AppTheme.typography.hierarchy(.supporting, weight: .semibold))
                 .foregroundStyle(AppTheme.colors.body.opacity(0.58))
 
-            Text("\(displayedCompletedEntries.count)")
+            Text("\(count)")
                 .font(AppTheme.typography.hierarchy(.micro, weight: .bold))
                 .foregroundStyle(AppTheme.colors.body.opacity(0.46))
                 .frame(minWidth: 20, minHeight: 20)
@@ -1140,14 +1033,12 @@ struct HomeView: View {
     @ViewBuilder
     private func timelineRows(
         _ entries: [HomeTimelineEntry],
-        section: HomeTimelineSection? = nil,
+        waveSequence: HomeModeTimelineWaveSequence,
         rowTransition: AnyTransition? = nil,
         sectionVisibility: CompletedSectionVisibility? = nil,
         scrollProxy: ScrollViewProxy
     ) -> some View {
-        let waveSequence = homeModeTimelineWaveSequence
-        ForEach(entries, id: \.presentationID) { entry in
-            let index = entries.firstIndex(where: { $0.id == entry.id }) ?? 0
+        ForEach(entries.enumerated(), id: \.element.presentationID) { index, entry in
             timelineRow(
                 entry: entry,
                 isDetailPresented: false,
@@ -1332,67 +1223,51 @@ struct HomeView: View {
             : .opacity.combined(with: .move(edge: .top))
     }
 
-    private var timelineSection: some View {
-        let waveSequence = homeModeTimelineWaveSequence
-        return ZStack {
-            if hasDisplayedTimelineEntries == false {
-                VStack(spacing: AppTheme.spacing.xl) {
-                    VStack(spacing: AppTheme.spacing.md) {
-                        Image("EmptyCalendar")
-                            .resizable()
-                            .interpolation(.high)
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: 120, height: 120)
-                            .accessibilityHidden(true)
+    private var emptyTimelineSection: some View {
+        VStack(spacing: AppTheme.spacing.xl) {
+            VStack(spacing: AppTheme.spacing.md) {
+                Image("EmptyCalendar")
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 120, height: 120)
+                    .accessibilityHidden(true)
 
-                        Text("还没有任务")
-                            .font(AppTheme.typography.sized(17, weight: .semibold))
-                            .foregroundStyle(AppTheme.colors.body.opacity(0.6))
+                Text("还没有任务")
+                    .font(AppTheme.typography.sized(17, weight: .semibold))
+                    .foregroundStyle(AppTheme.colors.body.opacity(0.6))
 
-                        Text("点加号新建待办，也可以通过系统分享添加截图")
-                            .font(AppTheme.typography.sized(14, weight: .medium))
-                            .foregroundStyle(AppTheme.colors.body.opacity(0.38))
-                    }
+                Text("点加号新建待办，也可以通过系统分享添加截图")
+                    .font(AppTheme.typography.sized(14, weight: .medium))
+                    .foregroundStyle(AppTheme.colors.body.opacity(0.38))
+            }
 
-                    Button(action: onCreateTask) {
-                        HStack(spacing: AppTheme.spacing.xs) {
-                            Image(systemName: "plus")
-                                .font(AppTheme.typography.sized(14, weight: .semibold))
+            Button(action: onCreateTask) {
+                HStack(spacing: AppTheme.spacing.xs) {
+                    Image(systemName: "plus")
+                        .font(AppTheme.typography.sized(14, weight: .semibold))
 
-                            Text("新建任务")
-                                .font(AppTheme.typography.sized(15, weight: .semibold))
-                        }
-                        .foregroundStyle(AppTheme.colors.title)
-                        .padding(.horizontal, AppTheme.spacing.lg)
-                        .padding(.vertical, AppTheme.spacing.md)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(AppTheme.colors.surfaceElevated)
-                        )
-                    }
-                    .buttonStyle(.plain)
-
-                    if displayedHasWeeklyCompletedEntries {
-                        completedVisibilityButton
-                        .homeModeTaskWave(progress: modeTaskRowsPresented ? 1 : 0)
-                        .animation(
-                            modeTaskRowAnimation(
-                                index: waveSequence.weeklyCompletedSummaryIndex ?? 0,
-                                taskCount: waveSequence.elementCount
-                            ),
-                            value: modeTaskRowsPresented
-                        )
-                    }
+                    Text("新建任务")
+                        .font(AppTheme.typography.sized(15, weight: .semibold))
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 60)
-            } else {
-                EmptyView()
+                .foregroundStyle(AppTheme.colors.title)
+                .padding(.horizontal, AppTheme.spacing.lg)
+                .padding(.vertical, AppTheme.spacing.md)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(AppTheme.colors.surfaceElevated)
+                )
+            }
+            .buttonStyle(.plain)
+
+            if viewModel.hasWeeklyCompletedEntries {
+                completedVisibilityButton
+                    .homeModeTaskWave(progress: modeTaskRowsPresented ? 1 : 0)
+                    .animation(modeTaskRowAnimation(index: 0, taskCount: 1), value: modeTaskRowsPresented)
             }
         }
-        .animation(.spring(response: 0.26, dampingFraction: 0.88), value: viewModel.selectedDateKey)
-        .animation(.smooth(duration: 0.26, extraBounce: 0), value: viewModel.timelineEntryIDs)
-        .animation(.smooth(duration: 0.22, extraBounce: 0), value: viewModel.hasCompletedEntries)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 60)
     }
 
     private var completedVisibilityButton: some View {
@@ -1512,11 +1387,11 @@ private struct HomePreviewContainer: View {
         HomeView(
             viewModel: context.homeViewModel,
             routinesViewModel: context.routinesViewModel,
+            galleryTransition: taskDetailTransition,
             isWeeklyReviewMenuPresented: $isWeeklyReviewMenuPresented,
             weeklyReviewMenuSourceFrame: $weeklyReviewMenuSourceFrame,
             weeklyReviewMenuFocus: $weeklyReviewMenuFocus,
             onCreateTask: {},
-            taskCreationTransition: taskDetailTransition,
             taskDetailTransition: taskDetailTransition,
             onOpenTaskDetail: { _ in },
             onCompletedHistoryTapped: { _ in }
@@ -3075,7 +2950,7 @@ private struct HomeOverdueSummarySheet: View {
     private func handleCompletion(for itemID: UUID) async {
         guard animatingCompletionIDs.insert(itemID).inserted else { return }
 
-        async let completionTask: Void = viewModel.completeItem(itemID)
+        async let completionTask = viewModel.completeItem(itemID)
 
         try? await Task.sleep(for: .milliseconds(520))
 

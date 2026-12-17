@@ -166,6 +166,7 @@ final class MascotPlaybackSession {
 
     func unregister(_ anchor: MascotAnchorView) { visual.unregister(anchor) }
     func anchorChanged(_ anchor: MascotAnchorView) { visual.anchorChanged(anchor) }
+    func galleryHostChanged(_ host: GalleryMascotContainer) { visual.galleryHostChanged(host) }
 
     func editorLayoutDidChange(id: UUID, observer: UIViewController) {
         guard ownership.editorID == id else { return }

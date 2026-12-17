@@ -1345,7 +1345,8 @@ struct TogetherTests {
         await viewModel.reload()
         #expect(viewModel.completionFeedbackRevision == 0)
 
-        await viewModel.completeItem(item.id, trigger: .taskExpansion)
+        let saved = await viewModel.completeItem(item.id, trigger: .taskExpansion)
+        #expect(saved)
         #expect(viewModel.completionFeedbackRevision == 1)
 
         await viewModel.reload()
@@ -1383,8 +1384,9 @@ struct TogetherTests {
         incompleteItem.status = .inProgress
         incompleteItem.completedAt = nil
         viewModel.items = [incompleteItem]
-        await viewModel.completeItem(item.id, trigger: .taskExpansion)
+        let failedSave = await viewModel.completeItem(item.id, trigger: .taskExpansion)
 
+        #expect(!failedSave)
         #expect(viewModel.operationErrorMessage != nil)
         #expect(viewModel.completionFeedbackRevision == 0)
     }
@@ -1405,7 +1407,8 @@ struct TogetherTests {
         #expect(viewModel.isAnimatingCompletion(for: item.id, on: viewModel.selectedDate))
         #expect(viewModel.isAnimatingReopening(for: item.id, on: viewModel.selectedDate) == false)
 
-        await completionTask.value
+        let saved = await completionTask.value
+        #expect(saved)
         let completedEntry = try #require(viewModel.completedTimelineEntries.first { $0.itemID == item.id })
         #expect(completedEntry.isCompleted)
     }
@@ -2008,6 +2011,26 @@ struct TogetherTests {
         #expect(viewModel.tasks.first?.title == "新标题")
     }
 
+    @Test func routineStreamUsesCurrentCycleAndReevaluatesDeferredRows() {
+        let model = makeRoutinesViewModel()
+        model.referenceDate = Calendar.current.startOfDay(for: .now)
+        let cycle = model.selectedCycle
+        let key = PeriodicCycleCalculator.periodKey(for: cycle, date: model.referenceDate)
+        var later = makePeriodicTask(title: "稍后", cycle: cycle)
+        let resume = model.referenceDate.addingTimeInterval(10)
+        later.deferredUntil = resume
+        let completed = makePeriodicTask(title: "完成", cycle: cycle, completions: [
+            PeriodicCompletion(periodKey: key, completedAt: model.referenceDate)
+        ])
+        let other = makePeriodicTask(title: "其他周期", cycle: cycle == .daily ? .weekly : .daily)
+        model.tasks = [other, later]
+        #expect(model.taskStreamPresentation == .cycleEmpty)
+        model.tasks.append(completed)
+        #expect(model.taskStreamPresentation == .content([completed]))
+        model.referenceDate = resume
+        #expect(model.taskStreamPresentation == .content([later, completed]))
+    }
+
     @Test func routineDimensionSummaryReportsCompletionProgress() {
         let viewModel = makeRoutinesViewModel()
         let periodKey = PeriodicCycleCalculator.periodKey(
@@ -2330,6 +2353,26 @@ struct TogetherTests {
 
         #expect(viewModel.activeTimelineEntries.map(\.title) == ["未完成仍显示"])
         #expect(viewModel.weeklyCompletedEntryCount == expectedWeeklyCount)
+    }
+
+    @Test func timelineReevaluatesSectionsAndCountsAfterChanges() {
+        let model = makeInlineDetailHomeViewModel(repository: MockItemRepository(items: []))
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        var task = makeHomeFilterItem(title: "任务", completedAt: nil, status: .inProgress)
+        task.dueAt = calendar.date(byAdding: .day, value: -1, to: today)
+        task.hasExplicitTime = false
+        model.items = [task]
+        #expect(model.showsOverdueCapsule && model.overdueEntryCount == 1)
+        #expect(model.activeTimelineSections.isEmpty)
+        model.items[0].dueAt = today
+        #expect(!model.showsOverdueCapsule && model.overdueEntryCount == 0)
+        #expect(model.activeTimelineSections.first?.entries.first?.id == task.id)
+        model.items[0].status = .completed
+        model.items[0].completedAt = .now
+        #expect(model.activeTimelineSections.isEmpty)
+        #expect(model.completedEntryCount == 1)
+        #expect(model.completedTimelineEntries.map(\.id) == [task.id])
     }
 
     @Test func overdueTasksAppearOnlyInOverdueSummaryWhileViewingToday() async throws {

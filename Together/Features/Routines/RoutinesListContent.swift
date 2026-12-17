@@ -110,10 +110,6 @@ struct RoutinesListContent: View {
     private let rowBottomInset = TaskMorphListSpacing.compactExternalInset
     private let listTopAnchor = "routines-list-top"
 
-    private var currentTasks: [PeriodicTask] {
-        viewModel.currentTasks
-    }
-
     private var displayedCycle: PeriodicCycle {
         viewModel.selectedCycle
     }
@@ -361,7 +357,7 @@ struct RoutinesListContent: View {
 
     @ViewBuilder
     private func taskStream(scrollProxy: ScrollViewProxy) -> some View {
-        switch displayedTaskStreamPresentation {
+        switch viewModel.taskStreamPresentation {
         case .loading:
             routinesLoadingState
         case .failure:
@@ -370,8 +366,8 @@ struct RoutinesListContent: View {
             routinesEmptyState
         case .cycleEmpty:
             emptyTabState
-        case .content:
-            ForEach(Array(currentTasks.enumerated()), id: \.element.id) { index, task in
+        case .content(let currentTasks):
+            ForEach(currentTasks.enumerated(), id: \.element.id) { index, task in
                 routineRow(
                     task,
                     index: index,
@@ -380,10 +376,6 @@ struct RoutinesListContent: View {
                 )
             }
         }
-    }
-
-    private var displayedTaskStreamPresentation: RoutinesViewModel.TaskStreamPresentation {
-        viewModel.taskStreamPresentation
     }
 
     private var hasNonBlockingLoadFailure: Bool {

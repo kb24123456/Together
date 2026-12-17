@@ -79,6 +79,50 @@ final class MascotAnchorView: UIView {
     }
 }
 
+// Both gallery pages reserve a native toolbar slot. The artwork stays above
+// the stack, below modal presentations, even while neither slot is in a window.
+struct GalleryMascotHost: UIViewRepresentable {
+    let session: MascotPlaybackSession
+
+    func makeUIView(context: Context) -> GalleryMascotContainer {
+        let view = GalleryMascotContainer()
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        view.onLayout = { [weak session] host in session?.galleryHostChanged(host) }
+        return view
+    }
+
+    func updateUIView(_ view: GalleryMascotContainer, context: Context) {}
+}
+
+final class GalleryMascotContainer: UIView {
+    var onLayout: ((GalleryMascotContainer) -> Void)?
+    private var viewport: CGRect?
+    private var restingFrame: CGRect?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        onLayout?(self)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if viewport != safeAreaLayoutGuide.layoutFrame { onLayout?(self) }
+    }
+
+    func placement(from anchor: MascotAnchorView?) -> CGRect? {
+        let area = safeAreaLayoutGuide.layoutFrame
+        if viewport == area, let restingFrame { return restingFrame }
+        guard !area.isEmpty, let window, let anchor, anchor.window === window,
+              !anchor.bounds.isEmpty else { return restingFrame }
+        let frame = anchor.convert(anchor.bounds, to: self)
+        guard bounds.intersects(frame) else { return restingFrame }
+        viewport = area
+        restingFrame = frame
+        return frame
+    }
+}
+
 /// Energy and accessibility policy belongs to the root, not to either toolbar's lifetime.
 struct MascotPlaybackEnvironment: ViewModifier {
     let session: MascotPlaybackSession

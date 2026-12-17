@@ -67,3 +67,35 @@ nonisolated struct ScreenshotTransition {
         fadeOnly ? 0.15 : (opening ? 0.25 : 0.23)
     }
 }
+
+nonisolated struct ScreenshotHeading: Equatable {
+    let title: String
+    let subtitle: String
+
+    init(added: Date, now: Date = .now, calendar: Calendar) {
+        let time = String(format: "%02d:%02d 加入", calendar.component(.hour, from: added),
+                          calendar.component(.minute, from: added))
+        if calendar.isDate(added, inSameDayAs: now) {
+            title = "今天"
+            subtitle = time
+        } else if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+                  calendar.isDate(added, inSameDayAs: yesterday) {
+            title = "昨天"
+            subtitle = time
+        } else {
+            let year = calendar.component(.year, from: added)
+            let prefix = year == calendar.component(.year, from: now) ? "" : "\(year)年"
+            title = "\(prefix)\(calendar.component(.month, from: added))月\(calendar.component(.day, from: added))日"
+            let weekday = ["日", "一", "二", "三", "四", "五", "六"][calendar.component(.weekday, from: added) - 1]
+            subtitle = "星期\(weekday) · \(time)"
+        }
+    }
+
+    func subtitle(index: Int, count: Int) -> String {
+        count > 1 ? "\(subtitle) · \(index + 1)/\(count)" : subtitle
+    }
+
+    static func summary(total: Int, pending: Int) -> String {
+        "\(total) 张 · \(pending) 项未完成"
+    }
+}

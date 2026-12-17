@@ -55,13 +55,4 @@ struct ScreenshotCanvasTests {
         #expect(portrait.sizes.first?.height == 390)
         #expect(portrait.sizes.first?.width == 195)
     }
-
-    @Test func filterPartitionsImagesAndRetainsBothInAll() {
-        #expect(ScreenshotFilter.all.includes(completed: true))
-        #expect(ScreenshotFilter.all.includes(completed: false))
-        #expect(!ScreenshotFilter.pending.includes(completed: true))
-        #expect(ScreenshotFilter.pending.includes(completed: false))
-        #expect(ScreenshotFilter.completed.includes(completed: true))
-        #expect(!ScreenshotFilter.completed.includes(completed: false))
-    }
 }

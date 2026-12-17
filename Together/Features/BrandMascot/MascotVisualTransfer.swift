@@ -24,6 +24,7 @@ final class MascotVisualTransfer {
     private var isDark = false
     private var state = MascotTransferState()
     private var anchors: [UUID: WeakAnchor] = [:]
+    private weak var galleryHost: GalleryMascotContainer?
     private var sequence = 0
     private var restFrames: [MascotSurface: CGRect] = [:]
     private var nativeTransitionID: UUID?
@@ -124,6 +125,16 @@ final class MascotVisualTransfer {
             artwork.riveView.isPaused = true
             dock(at: state.settledSurface)
         }
+    }
+
+    func galleryHostChanged(_ host: GalleryMascotContainer) {
+        if host.window != nil {
+            galleryHost = host
+        } else {
+            guard galleryHost === host else { return }
+            galleryHost = nil
+        }
+        if state.settledSurface == .home { dock(at: .home) }
     }
 
     func anchorChanged(_ anchor: MascotAnchorView) {
@@ -459,23 +470,28 @@ final class MascotVisualTransfer {
     private func dock(at surface: MascotSurface) {
         guard state.transition == nil else { return }
         guard noticeView.superview == nil else { return }
-        guard let anchor = anchor(for: surface),
-              anchor.bounds.width > 0, anchor.bounds.height > 0 else {
+        let anchor = anchor(for: surface)
+        let parent: UIView
+        let frame: CGRect
+        if surface == .home, let host = galleryHost, host.window != nil,
+           let placement = host.placement(from: anchor) {
+            parent = host
+            frame = placement
+        } else if let anchor, !anchor.bounds.isEmpty {
+            parent = anchor
+            frame = anchor.bounds
+        } else {
             artwork.riveView.isPaused = true
             artwork.removeFromSuperview()
             overlay.removeFromSuperview()
             return
         }
-        let shouldNotify = lastDockedSurface != surface || artwork.superview !== anchor
+        let shouldNotify = lastDockedSurface != surface || artwork.superview !== parent
         UIView.performWithoutAnimation {
-            if artwork.superview !== anchor { anchor.addSubview(artwork) }
-            artwork.center = CGPoint(x: anchor.bounds.midX, y: anchor.bounds.midY)
-            artwork.transform = CGAffineTransform(
-                scaleX: anchor.bounds.width / MascotArtworkView.canvasSide,
-                y: anchor.bounds.height / MascotArtworkView.canvasSide
-            )
+            if artwork.superview !== parent { parent.addSubview(artwork) }
+            placeInOverlay(frame)
         }
-        restFrames[surface] = anchor.convert(anchor.bounds, to: anchor.window)
+        restFrames[surface] = parent.convert(frame, to: parent.window)
         overlay.removeFromSuperview()
         updatePlayback()
         lastDockedSurface = surface

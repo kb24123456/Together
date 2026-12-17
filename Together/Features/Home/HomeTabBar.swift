@@ -10,43 +10,6 @@ extension RootSurface {
     }
 }
 
-// Only the outgoing page is retained. The router always owns the latest destination.
-enum HomeTabMotion: Equatable {
-    case idle
-    case leaving(RootSurface)
-    case entering
-
-    func page(for selection: RootSurface) -> RootSurface {
-        if case .leaving(let page) = self { return page }
-        return selection
-    }
-
-    func selecting(_ target: RootSurface, from selection: RootSurface) -> Self {
-        let visible = page(for: selection)
-        if target == visible { return .idle }
-        // Retarget an in-flight switch without flashing the intermediate page.
-        if self != .idle { return self }
-        return .leaving(visible)
-    }
-
-    func offset(reduceMotion: Bool) -> CGFloat {
-        guard !reduceMotion else { return 0 }
-        switch self {
-        case .idle: return 0
-        case .leaving: return -4
-        case .entering: return 8
-        }
-    }
-
-    func duration(reduceMotion: Bool) -> TimeInterval {
-        switch self {
-        case .leaving: reduceMotion ? 0.05 : 0.08
-        case .entering: 0
-        case .idle: reduceMotion ? 0.10 : 0.18
-        }
-    }
-}
-
 struct HomeTabBarLayout {
     static let diameter: CGFloat = 62
     static let spacing: CGFloat = 12
@@ -219,6 +182,7 @@ struct HomeTabBar: View {
 
     private func activate(_ surface: RootSurface) {
         // A preview or programmatic tab change must never replay a tap.
+        HomeInteractionFeedback.selection()
         if !reduceMotion { activations[surface, default: 0] &+= 1 }
         onSelect(surface)
     }

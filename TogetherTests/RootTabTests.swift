@@ -77,31 +77,20 @@ struct RootTabTests {
         }
     }
 
-    @Test func tabSwitchRetainsOnlyTheOutgoingPageAndHonorsTheLatestTap() {
-        let router = AppRouter()
-        var motion = HomeTabMotion.idle
-        for destination in [RootSurface.routines, .screenshots] {
-            let old = router.currentSurface
-            router.selectTab(destination)
-            motion = motion.selecting(router.currentSurface, from: old)
-            #expect(motion.page(for: router.currentSurface) == .today)
-            #expect(router.currentSurface.composer == destination.composer)
-        }
-        #expect(HomeTabMotion.entering.page(for: router.currentSurface) == .screenshots)
-        #expect(HomeTabMotion.idle.page(for: router.currentSurface) == .screenshots)
-        #expect(motion.selecting(.today, from: .screenshots) == .idle)
-        #expect(HomeTabMotion.entering.selecting(.today, from: .screenshots).page(for: .today) == .today)
-        #expect(HomeTabMotion.idle.selecting(.today, from: .today) == .idle)
-        #expect(router.scrollToTopRevision == 0)
-    }
-
-    @Test func wholePageFadeHasNoRowDelayOrReducedMotionDisplacement() {
-        let phases: [HomeTabMotion] = [.leaving(.today), .entering, .idle]
-        #expect(phases.map { $0.offset(reduceMotion: false) } == [-4, 8, 0])
-        #expect(phases.allSatisfy { $0.offset(reduceMotion: true) == 0 })
-        for reduced in [true, false] {
-            let duration = phases.reduce(0.0) { $0 + $1.duration(reduceMotion: reduced) }
-            #expect(abs(duration - (reduced ? 0.15 : 0.26)) < 0.001)
+    @Test func rapidTabChangesAndReversalsUseTheLatestPageWithoutScrolling() {
+        for start in RootSurface.allCases {
+            for next in RootSurface.allCases where next != start {
+                let router = AppRouter()
+                router.currentSurface = start
+                for target in [next, start, next] + RootSurface.allCases.filter({ $0 != next && $0 != start }) {
+                    router.selectTab(target)
+                    #expect(router.currentSurface == target)
+                    #expect(router.currentSurface.composer == target.composer)
+                    #expect(router.scrollToTopRevision == 0)
+                }
+                router.selectTab(router.currentSurface)
+                #expect(router.scrollToTopRevision == 1)
+            }
         }
     }
 
