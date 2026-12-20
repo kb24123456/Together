@@ -1,6 +1,7 @@
 import AppIntents
 import Foundation
 import SwiftData
+import SwiftUI
 import Testing
 import TogetherCore
 import UIKit
@@ -15,12 +16,38 @@ struct SharedScreenshotTests {
         let pixels = CGSize(width: 120, height: 180)
         let image = UIGraphicsImageRenderer(size: pixels).image { _ in }
         let data = try #require(image.pngData())
-        registry.storePreview(image, for: id, pixels: pixels, thumbnail: data)
+        let edge = ScreenshotEdge(light: 1, dark: 0)
+        registry.storePreview(image, for: id, pixels: pixels, thumbnail: data, edge: edge)
+        #expect(registry.edge(for: id) == edge)
         #expect(registry.preview(for: id, pixels: pixels, thumbnail: data) === image)
         #expect(registry.preview(for: UUID(), pixels: pixels, thumbnail: data) == nil)
         #expect(registry.preview(for: id, pixels: .zero, thumbnail: data) == nil)
         #expect(registry.preview(for: id, pixels: pixels, thumbnail: Data()) == nil)
         #expect(registry.thumbnail(data)?.size == UIImage(data: data)?.size)
+    }
+
+    @Test func galleryCachesOnlyLiveTasksDimensionsAndEdgeMeasurements() throws {
+        let entry = GalleryTask(task: Item(id: UUID(), creatorID: UUID(), title: "截图", status: .inProgress,
+                                           createdAt: .now, updatedAt: .now, isDraft: false))
+        let registry = ScreenshotTileRegistry()
+        registry.update([entry])
+        let pixels = CGSize(width: 120, height: 60)
+        let image = UIGraphicsImageRenderer(size: pixels).image { _ in }
+        let data = try #require(image.pngData())
+        var reads = 0
+        func thumbnail() -> Data {
+            reads += 1
+            return data
+        }
+        #expect(registry.aspect(for: entry.id, thumbnail: nil) == 1)
+        #expect(registry.aspect(for: entry.id, thumbnail: thumbnail()) == 2)
+        #expect(registry.aspect(for: entry.id, thumbnail: thumbnail()) == 2)
+        #expect(reads == 1)
+        registry.storePreview(image, for: entry.id, pixels: pixels, thumbnail: data, edge: ScreenshotEdge(light: 1))
+        registry.update([])
+        #expect(registry.preview(for: entry.id, pixels: pixels, thumbnail: data) == nil)
+        #expect(registry.edge(for: entry.id) == nil)
+        #expect(registry.aspect(for: entry.id, thumbnail: nil) == 1)
     }
 
     @Test func peekUsesTheOverlayOriginAcrossScrolledTabContent() throws {
@@ -49,11 +76,105 @@ struct SharedScreenshotTests {
         #expect(viewport.frame(of: thumbnail) == nil)
     }
 
+    @Test func previewUsesSeparateMaskedStrengthsAndReusesThemOnRefocus() throws {
+        let viewport = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let card = CGRect(x: 12, y: 367, width: 378, height: 140)
+        let stage = UIView(frame: viewport)
+        let blur = ScreenshotPeekBackdrop()
+        stage.addSubview(blur)
+        blur.prepare(in: viewport, picture: card, reduceTransparency: false, clearAbove: 111)
+        defer { blur.stop() }
+        blur.activate(expanding: true)
+        #expect(blur.transform.a < 0.01)
+        blur.reveal()
+        let fields = blur.subviews.compactMap { $0 as? UIVisualEffectView }
+        #expect(fields.count == ScreenshotViewerLayout.blurBands.count)
+        #expect(blur.usesMaterial && blur.alpha == 1 && blur.mask == nil && blur.transform == .identity)
+        for (field, band) in zip(fields, ScreenshotViewerLayout.blurBands) {
+            let image = try #require((field.mask as? UIImageView)?.image)
+            #expect(image.capInsets.top == band.feather && image.capInsets.left == band.feather)
+            #expect(field.effect is UIBlurEffect && field.alpha == 1)
+            #expect(blur.convert(field.frame, to: stage).contains(card))
+            #expect(field.frame.height == card.height + 2 * band.reach)
+        }
+        let portrait = CGRect(x: 60, y: 134, width: 282, height: 536)
+        blur.fitMasks(to: portrait)
+        blur.focus(on: portrait)
+        #expect(blur.subviews.elementsEqual(fields, by: { $0 === $1 }))
+        for field in fields {
+            #expect(abs(blur.convert(field.frame, to: stage).minY - 111) < 0.01)
+            #expect(field.transform == .identity)
+            let image = try #require((field.mask as? UIImageView)?.image)
+            #expect(image.capInsets.top <= 23)
+        }
+    }
+
+    @Test func motionlessPreviewRetainsItsPositionOnAnInterruptedFade() {
+        let viewport = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let card = CGRect(x: 12, y: 130, width: 378, height: 327)
+        let blur = ScreenshotPeekBackdrop()
+        blur.prepare(in: viewport, picture: card, reduceTransparency: false)
+        blur.activate(expanding: false)
+        let center = blur.center
+        #expect(blur.transform == .identity)
+        blur.reveal()
+        blur.fadeOut(duration: ScreenshotTransition.duration(opening: false, fadeOnly: true))
+        blur.stop()
+        blur.stop()
+        #expect(blur.center == center && blur.transform == .identity)
+    }
+
+    @Test func previewSkipsAllMaterialsWhenTransparencyIsReduced() {
+        let viewport = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let card = CGRect(x: 12, y: 367, width: 378, height: 140)
+        let opaque = ScreenshotPeekBackdrop()
+        opaque.prepare(in: viewport, picture: card, reduceTransparency: true)
+        opaque.activate(expanding: true)
+        opaque.focus(on: card)
+        opaque.reveal()
+        #expect(!opaque.usesMaterial && opaque.subviews.isEmpty && opaque.transform == .identity)
+        #expect(opaque.frame == viewport && opaque.backgroundColor == .systemBackground)
+        opaque.prepare(in: viewport, picture: card, reduceTransparency: true, clearAbove: 111)
+        #expect(opaque.frame.minY == 111 && opaque.frame.maxY == viewport.maxY)
+    }
+
+    @Test func peekFindsTheCurrentRowAfterReflowWithoutChangingPageOrder() throws {
+        let entries = (0..<4).map { _ in
+            GalleryTask(task: Item(id: UUID(), creatorID: UUID(), title: "截图", status: .inProgress,
+                                   createdAt: .now, updatedAt: .now, isDraft: false))
+        }
+        let day = ScreenshotCanvas.Day(items: entries.map { ($0.id, 1) })
+        let registry = ScreenshotTileRegistry()
+        registry.update(entries)
+        registry.rows = ScreenshotCanvas.rows(days: [day], width: 346, minimum: 140)
+        var anchor: UUID?
+        let gallery = ScreenshotGalleryPages(
+            content: GalleryContent(tasks: entries, calendar: .current, scope: .pending),
+            registry: registry, calendar: .current,
+            reveal: { anchor = registry.rowID(containing: $0) }
+        )
+        let peek = try #require(ScreenshotPeek(taskID: entries[0].id, source: ScreenshotBackdropSource(),
+                                               radius: ScreenshotCanvas.radius, thumbnail: UIImage(), gallery: gallery))
+        peek.settle(at: 1)
+        #expect(anchor == entries[0].id)
+        registry.rows = ScreenshotCanvas.rows(days: [day], width: 264, minimum: 140)
+        gallery.reveal(peek.currentID)
+        #expect(anchor == entries[1].id)
+        peek.settle(at: 3)
+        #expect(anchor == entries[3].id)
+        #expect(peek.ids == entries.map(\.id))
+    }
+
     @Test func galleryPositionAndTaskIdentityStayTogether() throws {
         let ids = [UUID(), UUID(), UUID()]
+        let entries = ids.map { id in
+            GalleryTask(task: Item(id: id, creatorID: UUID(), title: "截图", status: .inProgress,
+                                   createdAt: .now, updatedAt: .now, isDraft: false))
+        }
         var revealed: [UUID] = []
         let gallery = ScreenshotGalleryPages(
-            ids: ids, registry: ScreenshotTileRegistry(), calendar: .current,
+            content: GalleryContent(tasks: entries, calendar: .current, scope: .pending),
+            registry: ScreenshotTileRegistry(), calendar: .current,
             reveal: { revealed.append($0) }
         )
         func peek(_ id: UUID) -> ScreenshotPeek? {
@@ -62,26 +183,25 @@ struct SharedScreenshotTests {
         #expect(peek(UUID()) == nil)
         let selection = try #require(peek(ids[1]))
         #expect(selection.currentIndex == 1 && selection.currentID == ids[1])
-        let identity = Set([selection])
-        let entries = ids.map { id in
-            GalleryTask(task: Item(id: id, creatorID: UUID(), title: "截图", status: .inProgress,
-                                   createdAt: .now, updatedAt: .now, isDraft: false))
-        }
+        let identity = selection.id
+        #expect(selection.currentSource === selection.source)
+        #expect(selection.radius(for: CGSize(width: 100, height: 42)) == 7)
         gallery.registry.update(entries)
         selection.settle(at: 1)
         #expect(revealed.isEmpty)
         selection.settle(at: 2)
         selection.settle(at: -1)
         selection.settle(at: ids.count)
-        #expect(identity.contains(selection))
+        #expect(selection.id == identity)
         #expect(revealed == [ids[2]])
         #expect(selection.entry == entries[2])
-        gallery.registry.visibleIDs.insert(ids[1])
+        #expect(selection.currentSource == nil)
+        let replacement = ScreenshotBackdropSource()
+        gallery.registry.visibleTiles[ids[1]] = (replacement, selection.thumbnail)
         selection.settle(at: 1)
         #expect(revealed == [ids[2]])
-        gallery.registry.refresh(entries[0], for: ids[1])
-        #expect(selection.entry == entries[1])
-        gallery.registry.refresh(nil, for: ids[2])
+        #expect(selection.currentSource === replacement)
+        gallery.registry.update(Array(entries.prefix(2)))
         #expect(selection.entry == entries[1])
         selection.settle(at: 2)
         #expect(selection.entry == nil)
@@ -89,9 +209,98 @@ struct SharedScreenshotTests {
         #expect(selection.currentID == ids[2] && selection.initialIndex == 1)
     }
 
-    @Test func screenshotSummaryIncludesAllImagesAndZero() {
-        #expect(ScreenshotHeading.summary(total: 6, pending: 5) == "6 张 · 5 项未完成")
-        #expect(ScreenshotHeading.summary(total: 0, pending: 0) == "0 张 · 0 项未完成")
+    @Test func scopeIndicatorMovesAndResizesThroughIntermediateFrames() {
+        let bounds = CGRect(x: 0, y: 0, width: 226, height: 60)
+        let first = CGRect(x: 0, y: 8, width: 96, height: 44)
+        let last = CGRect(x: 100, y: 0, width: 126, height: 60)
+        var shape = ScreenshotScopeIndicator(pending: first, completed: last, animatableData: 0)
+        #expect(shape.path(in: bounds).boundingRect == first)
+        shape.animatableData = 0.5
+        #expect(shape.path(in: bounds).boundingRect == CGRect(x: 50, y: 4, width: 111, height: 52))
+        shape.animatableData = 1
+        #expect(shape.path(in: bounds).boundingRect == last)
+        shape.animatableData = 0.25
+        #expect(shape.path(in: bounds).boundingRect == CGRect(x: 25, y: 6, width: 103.5, height: 48))
+    }
+
+    @Test func galleryCountsStayInSyncAcrossRapidScopeChanges() {
+        var item = Item(id: UUID(), creatorID: UUID(), title: "截图", status: .inProgress,
+                        createdAt: .now, updatedAt: .now, isDraft: false)
+        for status in [ItemStatus.inProgress, .completed, .inProgress] {
+            item.status = status
+            for scope in [GalleryContent.Scope.pending, .completed, .pending, .completed] {
+                let result = GalleryContent(tasks: [GalleryTask(task: item)], calendar: .current, scope: scope)
+                #expect(result.pendingCount == (status == .inProgress ? 1 : 0))
+                #expect(result.completedCount == (status == .completed ? 1 : 0))
+                let isVisible = (status == .completed) == (scope == .completed)
+                #expect(result.pageIDs == (isVisible ? [item.id] : []))
+            }
+        }
+        for scope in [GalleryContent.Scope.pending, .completed] {
+            let empty = GalleryContent(tasks: [], calendar: .current, scope: scope)
+            #expect(empty.pendingCount == 0 && empty.completedCount == 0 && empty.days.isEmpty)
+        }
+    }
+
+    @Test func gallerySeparatesHistoryAndPagesInVisibleDayOrder() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        func entry(_ seconds: TimeInterval, done: Bool = false, archived: Bool = false) -> GalleryTask {
+            let added = Date(timeIntervalSinceReferenceDate: seconds)
+            return GalleryTask(task: Item(id: UUID(), creatorID: UUID(), title: "截图", dueAt: .distantFuture,
+                                          status: done ? .completed : .inProgress, createdAt: added, updatedAt: added,
+                                          completedAt: archived ? added : nil, isDraft: false, isArchived: archived))
+        }
+        let latest = entry(90_000), done = entry(89_000, done: true), other = entry(88_000)
+        let archived = entry(200, archived: true), older = entry(100)
+        let tasks = [latest, done, other, archived, older]
+        let pending = GalleryContent(tasks: tasks, calendar: calendar, scope: .pending)
+        #expect(pending.tasks.count == 3 && pending.completedCount == 2)
+        #expect(pending.days.map(\.tasks) == [[latest, other], [older]])
+        #expect(pending.pageIDs == [latest.id, other.id, older.id])
+        let history = GalleryContent(tasks: tasks, calendar: calendar, scope: .completed)
+        #expect(history.days.map(\.tasks) == [[done], [archived]])
+        #expect(history.pageIDs == [done.id, archived.id])
+        #expect(history.tasks.count == pending.completedCount)
+        #expect(history.pendingCount == 3 && history.completedCount == 2)
+        #expect(Set(history.pageIDs).isDisjoint(with: pending.pageIDs))
+    }
+
+    @Test func galleryDistinguishesEmptyFinishedAndRestoredTasks() {
+        func gallery(_ tasks: [GalleryTask], _ scope: GalleryContent.Scope = .pending) -> GalleryContent {
+            GalleryContent(tasks: tasks, calendar: .current, scope: scope)
+        }
+        let empty = gallery([])
+        #expect(empty.tasks.isEmpty && empty.completedCount == 0)
+        var task = Item(id: UUID(), creatorID: UUID(), title: "截图", status: .inProgress,
+                        createdAt: .now, updatedAt: .now, isDraft: false)
+        let opened = gallery([GalleryTask(task: task)])
+        task.status = .completed
+        let finished = gallery([GalleryTask(task: task)])
+        #expect(opened.pageIDs == [task.id])
+        #expect(finished.pageIDs.isEmpty && finished.days.isEmpty && finished.completedCount == 1)
+        #expect(gallery([GalleryTask(task: task)], .completed).pageIDs == [task.id])
+        task.status = .inProgress
+        let restored = gallery([GalleryTask(task: task)])
+        #expect(restored.pageIDs == [task.id] && restored.completedCount == 0)
+        #expect(gallery([GalleryTask(task: task)], .completed).pageIDs.isEmpty)
+    }
+
+    @Test func largeHistoryDoesNotAddDaysOrPagesToPendingGallery() {
+        let tasks = (0..<1000).map { index in
+            let date = Date(timeIntervalSinceReferenceDate: -Double(index) * 86400)
+            return GalleryTask(task: Item(id: UUID(), creatorID: UUID(), title: "截图",
+                                          status: index == 42 ? .inProgress : .completed,
+                                          createdAt: date, updatedAt: date, isDraft: false))
+        }
+        let pending = GalleryContent(tasks: tasks, calendar: .current, scope: .pending)
+        #expect(pending.days.count == 1)
+        #expect(pending.pageIDs == [tasks[42].id])
+        #expect(pending.completedCount == 999)
+        let history = GalleryContent(tasks: tasks, calendar: .current, scope: .completed)
+        #expect(history.pendingCount == 1 && history.completedCount == 999)
+        #expect(history.pageIDs.count == 999)
+        #expect(history.pageIDs.first == tasks.first?.id && history.pageIDs.last == tasks.last?.id)
     }
 
     @Test func screenshotHeadingUsesLocalAdditionDayAndMinuteAcrossYearBoundary() throws {
@@ -143,13 +352,13 @@ struct SharedScreenshotTests {
             var transition = ScreenshotTransition()
             let open = transition.open()
             #expect(open)
-            #expect(ScreenshotTransition.duration(opening: true, fadeOnly: fade) == (fade ? 0.15 : 0.25))
+            #expect(ScreenshotTransition.duration(opening: true, fadeOnly: fade) == (fade ? 0.15 : 0.30))
             let didOpen = transition.didOpen()
             #expect(didOpen)
             #expect(transition.acceptsInput)
             let close = transition.close()
             #expect(close)
-            #expect(ScreenshotTransition.duration(opening: false, fadeOnly: fade) == (fade ? 0.15 : 0.23))
+            #expect(ScreenshotTransition.duration(opening: false, fadeOnly: fade) == (fade ? 0.15 : 0.22))
         }
     }
 
@@ -172,7 +381,7 @@ struct SharedScreenshotTests {
         #expect(ScreenshotViewerLayout.neighbors(of: 5, count: 6) == 4...5)
     }
 
-    @Test func flightFillsEachThumbnailWithoutStretching() {
+    @Test func imageFillsEachThumbnailWithoutStretching() {
         for source in [CGRect(x: 319, y: 220, width: 56, height: 44), CGRect(x: 16, y: 60, width: 175, height: 320)] {
             for size in [CGSize(width: 354, height: 330), CGSize(width: 64, height: 580),
                          CGSize(width: 350, height: 35)] {
@@ -195,6 +404,119 @@ struct SharedScreenshotTests {
         #expect(tall.width == 390 && tall.height == 1462.5)
         #expect(ScreenshotViewerLayout.fittedSize(.zero, in: viewport) == .zero)
         #expect(ScreenshotViewerLayout.fittedSize(viewport, in: .zero) == .zero)
+    }
+
+    @Test func floatingPreviewKeepsMarginsAndRoundsTheActualVisibleImage() {
+        for safe in [CGRect(x: 0, y: 59, width: 402, height: 781), CGRect(x: 50, y: 0, width: 720, height: 355)] {
+            for heading in [false, true] {
+                let viewport = ScreenshotViewerLayout.viewport(in: safe, showsHeading: heading)
+                #expect(safe.contains(viewport) && viewport.minX == safe.minX + 12)
+                #expect(viewport.midY == safe.midY && viewport.height < safe.height)
+                for aspect: CGFloat in [0.12, 0.46, 1, 2, 10] {
+                    let size = ScreenshotViewerLayout.fittedSize(CGSize(width: 100 * aspect, height: 100),
+                                                                in: viewport.size)
+                    let fit = ScreenshotViewerLayout.Placement(viewport: viewport.size, image: CGRect(origin: .zero, size: size))
+                    #expect(fit.frame.width <= viewport.width && fit.frame.height <= viewport.height)
+                    #expect(fit.radius > 0 && fit.radius <= 36)
+                    #expect(fit.radius <= min(fit.frame.width, fit.frame.height) * 0.25)
+                    #expect(fit.scale == 1)
+                    let field = ScreenshotViewerLayout.blurFrame(around: fit.frame)
+                    #expect(field.contains(fit.frame))
+                    #expect(abs(field.midY - fit.frame.midY) < 0.001)
+                }
+            }
+        }
+    }
+
+    @Test func shortCropsStayNearTheTapAndLeaveRoomForTheBars() {
+        let viewport = CGSize(width: 378, height: 700)
+        let strip = CGSize(width: 378, height: 104)
+        for y: CGFloat in [-20, 250, 615, 740] {
+            let frame = ScreenshotViewerLayout.readingFrame(in: viewport, size: strip, anchorY: y)
+            #expect(frame.midY == min(596, max(104, y)))
+            #expect(frame.minY >= 52 && frame.maxY <= 648)
+            let field = ScreenshotViewerLayout.blurFrame(around: frame, clearAbove: 44)
+            #expect(field.minY >= 44 && field.contains(frame))
+            let long = ScreenshotViewerLayout.readingFrame(in: viewport, size: CGSize(width: 378, height: 1600), anchorY: y)
+            #expect(long == CGRect(origin: .zero, size: viewport))
+        }
+    }
+
+    @Test func blurReachesTheSameRowsForShortAndTallPictures() {
+        let bottomCrop = CGRect(x: 12, y: 572, width: 378, height: 164)
+        let task = CGRect(x: 12, y: 130, width: 378, height: 327)
+        let portrait = CGRect(x: 12, y: 165, width: 378, height: 436)
+        for card in [bottomCrop, task, portrait] {
+            let field = ScreenshotViewerLayout.blurFrame(around: card, clearAbove: card == task ? nil : 85)
+            #expect(field.contains(card))
+            #expect((200...220).contains(field.maxY - card.maxY))
+            #expect(field.minX <= card.minX - 48 && field.maxX >= card.maxX + 48)
+        }
+        let bottomField = ScreenshotViewerLayout.blurFrame(around: bottomCrop, clearAbove: 85)
+        #expect(bottomField.minY > 350 && bottomField.minY <= bottomCrop.minY - 160)
+        #expect(ScreenshotViewerLayout.blurFrame(around: portrait, clearAbove: 85).minY == 85)
+    }
+
+    @Test func progressiveBlurSoftensTextBeforeTheStrongestBand() {
+        let bands = ScreenshotViewerLayout.blurBands
+        #expect(bands.count == 3)
+        for band in bands {
+            #expect(band.intensity > 0 && band.intensity < 0.5)
+            #expect(band.feather > 0 && band.feather < band.reach)
+        }
+        for (outer, inner) in zip(bands, bands.dropFirst()) {
+            #expect(outer.intensity < inner.intensity)
+            #expect(outer.reach > inner.reach)
+            #expect(outer.reach - outer.feather < inner.reach)
+        }
+        // At the distance of the task text and the gallery scope control,
+        // there is always a soft layer behind the stronger fading layer.
+        for distance: CGFloat in [20, 85, 112] {
+            let active = bands.filter { $0.reach > distance }
+            #expect(active.count >= 2)
+        }
+        #expect(bands.filter { $0.reach > 160 }.count == 1)
+        #expect(bands.allSatisfy { $0.reach < 220 })
+    }
+
+    @Test func galleryTitleDoesNotPushAllBlurOutOfTheScopeBar() {
+        let card = CGRect(x: 12, y: 231, width: 378, height: 228)
+        let bands = ScreenshotViewerLayout.blurBands
+        for band in bands {
+            let frame = ScreenshotViewerLayout.blurFrame(around: card, clearAbove: 111, band: band)
+            let fade = band.upperFeather(available: card.minY - frame.minY)
+            #expect(frame.minY >= 111)
+            #expect(fade > 0 && fade <= band.feather)
+            #expect(band.upperFeather(available: band.reach) == band.feather)
+            if frame.minY <= 137 && band.reach > 150 {
+                #expect(frame.minY + fade <= 137)
+            }
+        }
+    }
+
+    @Test func thumbnailAndReadingClipsStayCoveredThroughoutExpansionAndReturn() {
+        let viewport = CGSize(width: 366, height: 700)
+        let source = CGRect(x: 296, y: 320, width: 56, height: 44)
+        // Portrait, letterboxed, scrolled long document and a zoomed image.
+        for image in [CGRect(x: 23, y: 0, width: 320, height: 700), CGRect(x: 0, y: 290, width: 366, height: 120),
+                      CGRect(x: 0, y: -840, width: 366, height: 1600), CGRect(x: -120, y: -75, width: 732, height: 840)] {
+            let from = ScreenshotViewerLayout.Placement(viewport: viewport, image: image, thumbnail: source, sourceRadius: 8)
+            let to = ScreenshotViewerLayout.Placement(viewport: viewport, image: image)
+            #expect(from.frame == source && from.radius == 8 && to.radius > from.radius)
+            for step in 0...40 {
+                let t = CGFloat(step) / 40
+                func mix(_ start: CGFloat, _ end: CGFloat) -> CGFloat { start + (end - start) * t }
+                let scale = mix(from.scale, to.scale)
+                let x = mix(from.contentCenter.x, to.contentCenter.x) + (image.minX - viewport.width / 2) * scale
+                let y = mix(from.contentCenter.y, to.contentCenter.y) + (image.minY - viewport.height / 2) * scale
+                let width = mix(from.frame.width, to.frame.width)
+                let height = mix(from.frame.height, to.frame.height)
+                let radius = mix(from.radius, to.radius)
+                #expect(x <= 0.001 && y <= 0.001 && radius <= min(width, height) / 2)
+                #expect(x + image.width * scale >= width - 0.001)
+                #expect(y + image.height * scale >= height - 0.001)
+            }
+        }
     }
 
     @Test func cropCornersEdgesAndInteriorUseIndependentAxes() {
@@ -303,14 +625,34 @@ struct SharedScreenshotTests {
         #expect(thumbnail.width == 160 && thumbnail.height == 240)
     }
 
-    @Test func cancelledGalleryReturnKeepsItsPageAndReadingArea() throws {
+    @Test func singlePreviewKeepsBlurBehindTheInteractiveImage() throws {
+        let schema = Schema([PersistentTaskScreenshot.self])
+        let store = try ModelContainer(for: schema, configurations: ModelConfiguration(
+            schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        let item = try #require(ScreenshotPeek(taskID: UUID(), source: ScreenshotBackdropSource(),
+                                               radius: 8, thumbnail: UIImage(), gallery: nil))
+        let browser = ScreenshotBrowser(item: item, container: store) {}
+        defer { browser.stopViewing() }
+        browser.view.frame = CGRect(x: 0, y: 0, width: 390, height: 680)
+        browser.beginAppearanceTransition(true, animated: false)
+        browser.endAppearanceTransition()
+        let layers = browser.view.subviews + browser.view.subviews.flatMap(\.subviews)
+        let blur = try #require(layers.compactMap { $0 as? ScreenshotPeekBackdrop }.first)
+        #expect(!blur.isUserInteractionEnabled && blur.accessibilityElementsHidden)
+        #expect(blur.alpha == 1)
+        #expect(layers.flatMap(\.subviews).contains { $0 is ScreenshotPager })
+        #expect(item.currentSource === item.source && item.heading == nil)
+    }
+
+    @Test func galleryOpensInPlaceAndUsesOneImageThroughBothClips() throws {
         let schema = Schema([PersistentTaskScreenshot.self])
         let store = try ModelContainer(for: schema, configurations: ModelConfiguration(
             schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none))
         let entry = GalleryTask(task: Item(id: UUID(), creatorID: UUID(), title: "截图", status: .inProgress,
                                            createdAt: .now, updatedAt: .now, isDraft: false))
         let gallery = ScreenshotGalleryPages(
-            ids: [entry.id], registry: ScreenshotTileRegistry(), calendar: .current,
+            content: GalleryContent(tasks: [entry], calendar: .current, scope: .pending),
+            registry: ScreenshotTileRegistry(), calendar: .current,
             reveal: { _ in }
         )
         gallery.registry.update([entry])
@@ -324,19 +666,27 @@ struct SharedScreenshotTests {
         browser.beginAppearanceTransition(true, animated: false)
         browser.view.layoutIfNeeded()
         browser.endAppearanceTransition()
-        let pager = try #require(browser.view.subviews.flatMap(\.subviews).compactMap { $0 as? ScreenshotPager }.first)
+        let layers = browser.view.subviews + browser.view.subviews.flatMap(\.subviews)
+        #expect(layers.contains { $0 is ScreenshotPeekBackdrop })
+        #expect(browser.view.accessibilityViewIsModal)
+        let pager = try #require(layers.flatMap(\.subviews).compactMap { $0 as? ScreenshotPager }.first)
+        #expect(!pager.clipsToBounds && pager.superview?.clipsToBounds == true)
         let page = try #require(pager.current)
-        #expect(page.bounds.size == browser.view.safeAreaLayoutGuide.layoutFrame.size)
-
-        browser.beginAppearanceTransition(false, animated: true)
-        browser.view.frame.size.height += 60
-        browser.view.layoutIfNeeded()
-        #expect(pager.current === page && page.bounds.size == frame.size)
-        browser.beginAppearanceTransition(true, animated: true)
-        browser.view.frame = frame
-        browser.endAppearanceTransition()
-        browser.view.layoutIfNeeded()
-        #expect(pager.current === page && page.bounds.size == browser.view.safeAreaLayoutGuide.layoutFrame.size)
+        let viewport = ScreenshotViewerLayout.viewport(in: browser.view.safeAreaLayoutGuide.layoutFrame, showsHeading: true)
+        #expect(page.bounds.size == viewport.size)
+        let reader = page.picture.superview
+        let initial = page.visibleFrame
+        let shadow = try #require(page.subviews.compactMap { $0 as? UIImageView }.first)
+        #expect(!shadow.isHidden && shadow.frame.contains(initial) && shadow.frame.width > initial.width)
+        let target = CGRect(x: 18, y: 76, width: 90, height: 160)
+        page.place(at: target, radius: 15)
+        #expect(page.visibleFrame == target && page.cornerRadius == 15)
+        #expect(shadow.alpha == 0)
+        page.place()
+        #expect(page.visibleFrame == initial && page.cornerRadius == 36)
+        #expect(shadow.alpha == 1 && shadow.frame.contains(initial))
+        #expect(page.picture.superview === reader && page.picture.image === image)
+        #expect(pager.accessibilityValue?.contains("加入") == true)
     }
 
     @Test func peekLoadsOnlyTheRequestedTasksImage() async throws {

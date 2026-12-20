@@ -53,18 +53,21 @@ struct TaskDetailPresentation: Identifiable, Hashable {
     }
 }
 
+private enum TaskDetailCommit {
+    case save, complete
+}
+
 struct TaskDetailView: View {
     let presentation: TaskDetailPresentation
     @Bindable var homeViewModel: HomeViewModel
     @Bindable var routinesViewModel: RoutinesViewModel
     let mascot: MascotEditorHandle
     let onDidDisappear: @MainActor (TaskDetailPresentation) -> Void
-
     @Environment(\.dismiss) private var dismiss
     @State private var errorMessage: String?
     @State private var isClosing = false
     @State private var didStartDisappearanceCleanup = false
-    @State private var inputCommitRequestRevision: UInt = 0
+    @State private var commitRequest: TaskDetailCommit?
     @State private var hasTransientInputChanges = false
     @State private var hasFocusedInput = false
 
@@ -77,7 +80,7 @@ struct TaskDetailView: View {
             Group {
                 switch route {
                 case .todo(let id):
-                    todoDetail(id: id)
+                    todoDetail(entry: homeViewModel.detailEntry(for: id))
                 case .periodic(let id):
                     periodicDetail(id: id)
                 }
@@ -86,34 +89,9 @@ struct TaskDetailView: View {
             .navigationTitle("任务详情")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    navigationHeading
-                }
-
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消", systemImage: "xmark", action: cancelAndClose)
-                        .labelStyle(.iconOnly)
-                        .disabled(isClosing)
-                        .accessibilityHint("放弃尚未确认的更改")
-                }
-
-                ToolbarItem(placement: .confirmationAction) {
-                    if isClosing {
-                        ProgressView()
-                            .controlSize(.small)
-                            .accessibilityLabel("正在保存任务")
-                    } else {
-                        Button("确认", systemImage: "checkmark") {
-                            Task { await saveAndClose() }
-                        }
-                        .labelStyle(.iconOnly)
-                        .fontWeight(.semibold)
-                        .disabled(isConfirmationDisabled)
-                        .accessibilityHint(
-                            confirmationAccessibilityHint
-                        )
-                    }
-                }
+                ToolbarItem(placement: .principal) { navigationHeading }
+                ToolbarItem(placement: .cancellationAction) { cancelButton }
+                ToolbarItem(placement: .confirmationAction) { confirmationButton }
             }
         }
         .interactiveDismissDisabled(isClosing)
@@ -122,13 +100,33 @@ struct TaskDetailView: View {
                 .id(mascot.id)
                 .allowsHitTesting(false)
         }
-        .accessibilityAction(.escape) {
-            cancelAndClose()
-        }
+        .accessibilityAction(.escape, cancelAndClose)
         .onDisappear {
             guard didStartDisappearanceCleanup == false else { return }
             didStartDisappearanceCleanup = true
             onDidDisappear(presentation)
+        }
+    }
+
+    private var cancelButton: some View {
+        Button("取消", systemImage: "xmark", action: cancelAndClose)
+            .labelStyle(.iconOnly)
+            .disabled(isClosing)
+            .accessibilityHint("放弃尚未确认的更改")
+    }
+
+    @ViewBuilder
+    private var confirmationButton: some View {
+        if isClosing {
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityLabel("正在保存任务")
+        } else {
+            Button("确认", systemImage: "checkmark") { requestCommit(.save) }
+                .labelStyle(.iconOnly)
+                .fontWeight(.semibold)
+                .disabled(isConfirmationDisabled)
+                .accessibilityHint(confirmationAccessibilityHint)
         }
     }
 
@@ -150,8 +148,8 @@ struct TaskDetailView: View {
     }
 
     @ViewBuilder
-    private func todoDetail(id: UUID) -> some View {
-        if let entry = homeViewModel.detailEntry(for: id),
+    private func todoDetail(entry: HomeTimelineEntry?) -> some View {
+        if let entry, homeViewModel.selectedItemID == entry.itemID,
            let draft = homeViewModel.detailDraft {
             ScrollView {
                 VStack(alignment: .leading, spacing: AppTheme.spacing.md) {
@@ -161,10 +159,9 @@ struct TaskDetailView: View {
                         viewModel: homeViewModel,
                         mascot: mascot,
                         isClosing: isClosing,
-                        inputCommitRequestRevision: inputCommitRequestRevision,
-                        onComplete: {
-                            Task { await completeAndClose() }
-                        },
+                        commitRequest: commitRequest,
+                        onInputCommitted: inputCommitted,
+                        onComplete: { requestCommit(.complete) },
                         onTransientInputChange: {
                             hasTransientInputChanges = $0
                         },
@@ -185,13 +182,15 @@ struct TaskDetailView: View {
                 HomeTaskAttributeFooter(
                     entry: entry,
                     viewModel: homeViewModel,
-                    isExpanded: isClosing == false,
-                    allowsZoomTransition: hasFocusedInput == false
+                    isExpanded: !isClosing,
+                    allowsZoomTransition: !hasFocusedInput,
+                    draft: draft
                 )
                 .padding(.horizontal, AppTheme.spacing.lg)
                 .padding(.top, AppTheme.spacing.xs)
                 .padding(.bottom, AppTheme.spacing.sm)
             }
+            .allowsHitTesting(!isClosing)
         } else {
             unavailableDetail
         }
@@ -209,10 +208,9 @@ struct TaskDetailView: View {
                         viewModel: routinesViewModel,
                         mascot: mascot,
                         isClosing: isClosing,
-                        inputCommitRequestRevision: inputCommitRequestRevision,
-                        onComplete: {
-                            Task { await completeAndClose() }
-                        },
+                        commitRequest: commitRequest,
+                        onInputCommitted: inputCommitted,
+                        onComplete: { requestCommit(.complete) },
                         onFocusChange: {
                             hasFocusedInput = $0
                         }
@@ -259,6 +257,12 @@ struct TaskDetailView: View {
             systemImage: "exclamationmark.triangle",
             description: Text("任务可能已被删除或移动，请返回列表刷新后重试。")
         )
+        .onAppear {
+            if commitRequest != nil {
+                commitRequest = nil
+                isClosing = false
+            }
+        }
     }
 
     private var hasUnsavedChanges: Bool {
@@ -286,7 +290,7 @@ struct TaskDetailView: View {
     }
 
     private var isConfirmationDisabled: Bool {
-        hasUnsavedChanges == false || hasValidTitle == false
+        !isCurrentDetailAvailable || !hasUnsavedChanges || !hasValidTitle
     }
 
     private var confirmationAccessibilityHint: String {
@@ -298,45 +302,54 @@ struct TaskDetailView: View {
             : "任务内容尚未更改"
     }
 
+    private func closeDetail() {
+        mascot.beginReturn()
+        dismiss()
+    }
+
     private func cancelAndClose() {
         guard isClosing == false else { return }
         mascot.stopTyping()
         isClosing = true
         errorMessage = nil
-        mascot.beginReturn()
-        dismiss()
+        closeDetail()
     }
 
-    @MainActor
-    private func saveAndClose() async {
-        guard isClosing == false else { return }
+    private func requestCommit(_ request: TaskDetailCommit) {
+        guard !isClosing, commitRequest == nil, isCurrentDetailAvailable else { return }
         mascot.stopTyping()
         isClosing = true
         errorMessage = nil
+        commitRequest = request
+    }
 
-        guard isCurrentDetailAvailable else {
-            mascot.beginReturn()
-            dismiss()
-            return
-        }
-
-        inputCommitRequestRevision &+= 1
-        await Task.yield()
-        await Task.yield()
-
-        guard await persistCurrentDetail(allowsUpdateFeedback: true) else {
+    // Only the mounted editor knows the focused field and its marked text.
+    private func inputCommitted(_ request: TaskDetailCommit) {
+        guard commitRequest == request else { return }
+        commitRequest = nil
+        guard hasValidTitle else {
+            errorMessage = "请先填写任务标题。"
             isClosing = false
             return
         }
-
-        mascot.beginReturn()
-        dismiss()
+        Task {
+            guard isCurrentDetailAvailable,
+                  await persistCurrentDetail(allowsUpdateFeedback: request == .save) else {
+                isClosing = false
+                return
+            }
+            if request == .complete {
+                await completeAndClose()
+            } else {
+                closeDetail()
+            }
+        }
     }
 
     private var isCurrentDetailAvailable: Bool {
         switch route {
         case .todo(let id):
-            homeViewModel.detailEntry(for: id) != nil && homeViewModel.detailDraft != nil
+            homeViewModel.selectedItemID == id && homeViewModel.item(for: id) != nil && homeViewModel.detailDraft != nil
         case .periodic(let id):
             routinesViewModel.tasks.contains(where: { $0.id == id })
                 && routinesViewModel.detailDraft != nil
@@ -345,20 +358,6 @@ struct TaskDetailView: View {
 
     @MainActor
     private func completeAndClose() async {
-        guard isClosing == false else { return }
-        mascot.stopTyping()
-        isClosing = true
-        errorMessage = nil
-
-        inputCommitRequestRevision &+= 1
-        await Task.yield()
-        await Task.yield()
-
-        guard await persistCurrentDetail() else {
-            isClosing = false
-            return
-        }
-
         let didComplete: Bool
         switch route {
         case .todo(let id):
@@ -386,8 +385,7 @@ struct TaskDetailView: View {
             return
         }
 
-        mascot.beginReturn()
-        dismiss()
+        closeDetail()
     }
 
     @MainActor
@@ -430,7 +428,8 @@ private struct TodoTaskDetailEditor: View {
     @Bindable var viewModel: HomeViewModel
     let mascot: MascotEditorHandle
     let isClosing: Bool
-    let inputCommitRequestRevision: UInt
+    let commitRequest: TaskDetailCommit?
+    let onInputCommitted: (TaskDetailCommit) -> Void
     let onComplete: () -> Void
     let onTransientInputChange: (Bool) -> Void
     let onFocusChange: (Bool) -> Void
@@ -452,7 +451,8 @@ private struct TodoTaskDetailEditor: View {
         viewModel: HomeViewModel,
         mascot: MascotEditorHandle,
         isClosing: Bool,
-        inputCommitRequestRevision: UInt,
+        commitRequest: TaskDetailCommit?,
+        onInputCommitted: @escaping (TaskDetailCommit) -> Void,
         onComplete: @escaping () -> Void,
         onTransientInputChange: @escaping (Bool) -> Void,
         onFocusChange: @escaping (Bool) -> Void
@@ -461,7 +461,8 @@ private struct TodoTaskDetailEditor: View {
         self.viewModel = viewModel
         self.mascot = mascot
         self.isClosing = isClosing
-        self.inputCommitRequestRevision = inputCommitRequestRevision
+        self.commitRequest = commitRequest
+        self.onInputCommitted = onInputCommitted
         self.onComplete = onComplete
         self.onTransientInputChange = onTransientInputChange
         self.onFocusChange = onFocusChange
@@ -499,9 +500,10 @@ private struct TodoTaskDetailEditor: View {
                 return
             }
         }
-        .onChange(of: inputCommitRequestRevision) { _, revision in
-            guard revision > 0 else { return }
+        .onChange(of: commitRequest) { _, request in
+            guard let request else { return }
             flushFocusedInputForCommit()
+            onInputCommitted(request)
         }
         .onDisappear {
             mascot.stopTyping()
@@ -742,7 +744,7 @@ private struct TodoTaskDetailEditor: View {
     private func addSubtask() {
         let trimmed = newSubtaskTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.isEmpty == false else { return }
-        if reduceMotion {
+        if reduceMotion || isClosing {
             viewModel.addDetailDraftSubtask(title: trimmed)
         } else {
             withAnimation(.smooth(duration: 0.30, extraBounce: 0)) {
@@ -764,9 +766,13 @@ private struct TodoTaskDetailEditor: View {
         case .existingSubtask(let id):
             commitExistingSubtaskSnapshot(id)
         case .newSubtask:
-            addSubtaskSnapshot()
+            newSubtaskTitle = TextInputSnapshotReader.resolvedText(fallback: newSubtaskTitle)
         case nil:
             break
+        }
+        // A sheet or interactive keyboard dismissal may have ended focus already.
+        if canAddSubtask {
+            addSubtask()
         }
     }
 
@@ -789,7 +795,8 @@ private struct PeriodicTaskDetailEditor: View {
     @Bindable var viewModel: RoutinesViewModel
     let mascot: MascotEditorHandle
     let isClosing: Bool
-    let inputCommitRequestRevision: UInt
+    let commitRequest: TaskDetailCommit?
+    let onInputCommitted: (TaskDetailCommit) -> Void
     let onComplete: () -> Void
     let onFocusChange: (Bool) -> Void
 
@@ -806,7 +813,8 @@ private struct PeriodicTaskDetailEditor: View {
         viewModel: RoutinesViewModel,
         mascot: MascotEditorHandle,
         isClosing: Bool,
-        inputCommitRequestRevision: UInt,
+        commitRequest: TaskDetailCommit?,
+        onInputCommitted: @escaping (TaskDetailCommit) -> Void,
         onComplete: @escaping () -> Void,
         onFocusChange: @escaping (Bool) -> Void
     ) {
@@ -814,7 +822,8 @@ private struct PeriodicTaskDetailEditor: View {
         self.viewModel = viewModel
         self.mascot = mascot
         self.isClosing = isClosing
-        self.inputCommitRequestRevision = inputCommitRequestRevision
+        self.commitRequest = commitRequest
+        self.onInputCommitted = onInputCommitted
         self.onComplete = onComplete
         self.onFocusChange = onFocusChange
         _title = State(initialValue: initialDraft.title)
@@ -853,9 +862,10 @@ private struct PeriodicTaskDetailEditor: View {
             mascot.stopTyping()
             onFocusChange(newValue != nil)
         }
-        .onChange(of: inputCommitRequestRevision) { _, revision in
-            guard revision > 0 else { return }
+        .onChange(of: commitRequest) { _, request in
+            guard let request else { return }
             flushFocusedInputForCommit()
+            onInputCommitted(request)
         }
         .onDisappear {
             mascot.stopTyping()

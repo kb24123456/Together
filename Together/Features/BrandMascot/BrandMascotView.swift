@@ -14,9 +14,10 @@ struct BrandMascotView: View {
     let diameter: CGFloat
 
     var body: some View {
+        let canvas = MascotTransferGeometry.canvas(centeredAt: .zero, diameter: diameter)
         MascotAnchor(session: session, surface: surface)
-            .frame(width: diameter * 512 / 368, height: diameter * 512 / 368)
-            .offset(y: diameter * 16 / 368)
+            .frame(width: canvas.width, height: canvas.height)
+            .offset(y: canvas.midY)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -79,8 +80,7 @@ final class MascotAnchorView: UIView {
     }
 }
 
-// Both gallery pages reserve a native toolbar slot. The artwork stays above
-// the stack, below modal presentations, even while neither slot is in a window.
+// Keep the gallery artwork in its toolbar slot beneath the floating preview.
 struct GalleryMascotHost: UIViewRepresentable {
     let session: MascotPlaybackSession
 

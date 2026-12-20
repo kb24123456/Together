@@ -2,144 +2,78 @@ import SwiftUI
 
 struct HomeModeTimelineWaveSequence: Equatable {
     let activeTaskIDs: [UUID]
-    let completedTaskIDs: [UUID]
-    let includesWeeklyCompletedSummary: Bool
-    let includesDateHeader: Bool
-
-    init(
-        activeTaskIDs: [UUID],
-        completedTaskIDs: [UUID],
-        includesWeeklyCompletedSummary: Bool,
-        includesDateHeader: Bool = true
-    ) {
-        self.activeTaskIDs = activeTaskIDs
-        self.completedTaskIDs = completedTaskIDs
-        self.includesWeeklyCompletedSummary = includesWeeklyCompletedSummary
-        self.includesDateHeader = includesDateHeader
-    }
-
-    var dateHeaderIndex: Int? {
-        includesDateHeader ? 0 : nil
-    }
-
-    private var leadingElementCount: Int {
-        includesDateHeader ? 1 : 0
-    }
-
-    var todayCompletedHeaderIndex: Int? {
-        completedTaskIDs.isEmpty ? nil : leadingElementCount + activeTaskIDs.count
-    }
-
-    var weeklyCompletedSummaryIndex: Int? {
-        guard includesWeeklyCompletedSummary else { return nil }
-        return leadingElementCount
-            + activeTaskIDs.count
-            + (completedTaskIDs.isEmpty ? 0 : 1)
-            + completedTaskIDs.count
-    }
-
-    var elementCount: Int {
-        leadingElementCount
-            + activeTaskIDs.count
-            + completedTaskIDs.count
-            + (completedTaskIDs.isEmpty ? 0 : 1)
-            + (includesWeeklyCompletedSummary ? 1 : 0)
-    }
+    var dateHeaderIndex: Int? { activeTaskIDs.isEmpty ? nil : 0 }
+    var elementCount: Int { activeTaskIDs.isEmpty ? 0 : activeTaskIDs.count + 1 }
 
     func taskIndex(for taskID: UUID) -> Int? {
-        if let index = activeTaskIDs.firstIndex(of: taskID) {
-            return leadingElementCount + index
-        }
-        guard let index = completedTaskIDs.firstIndex(of: taskID) else {
-            return nil
-        }
-        return leadingElementCount + activeTaskIDs.count + 1 + index
+        activeTaskIDs.firstIndex(of: taskID).map { $0 + 1 }
     }
-}
-
-struct HomeWeeklyReviewMenuLayout: Equatable {
-    static let regularWidth: CGFloat = 112
-    static let accessibilityWidth: CGFloat = 196
-    static let screenInset: CGFloat = 12
-    static let rowHeight: CGFloat = 44
-    static let rowSpacing: CGFloat = 4
-
-    static func actionWidth(
-        containerWidth: CGFloat,
-        usesAccessibilityLayout: Bool
-    ) -> CGFloat {
-        min(
-            usesAccessibilityLayout ? accessibilityWidth : regularWidth,
-            max(0, containerWidth - (screenInset * 2))
-        )
-    }
-
-    static func actionOrigin(
-        sourceFrame: CGRect,
-        containerFrame: CGRect,
-        containerWidth: CGFloat,
-        actionWidth: CGFloat
-    ) -> CGPoint {
-        let desiredX = sourceFrame.maxX - containerFrame.minX - actionWidth
-        let maximumX = max(screenInset, containerWidth - actionWidth - screenInset)
-        return CGPoint(
-            x: min(max(screenInset, desiredX), maximumX),
-            y: max(0, sourceFrame.minY - containerFrame.minY)
-        )
-    }
-}
-
-enum HomeWeeklyReviewMenuFocus: Hashable {
-    case trigger
-    case completed
-    case executionReview
 }
 
 struct HomeView: View {
     @Environment(AppContext.self) private var appContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.homeBottomBarTop) private var bottomBarTop
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Bindable var viewModel: HomeViewModel
     @Bindable var routinesViewModel: RoutinesViewModel
     private var currentSurface: RootSurface { appContext.router.currentSurface }
     var screenshotDetailTransition: Namespace.ID?
-    @State private var screenshotScroll: UUID?
-    let galleryTransition: Namespace.ID
     var isRootSurfaceVisible = true
     var isScreenshotPeekPresented = false
-    @Binding var isWeeklyReviewMenuPresented: Bool
-    @Binding var weeklyReviewMenuSourceFrame: CGRect
-    @AccessibilityFocusState.Binding var weeklyReviewMenuFocus: HomeWeeklyReviewMenuFocus?
+    @Binding var isCompletionMenuPresented: Bool
+    let completionMenuDismissRevision: Int
+    let completionTransition: Namespace.ID
+    let onExecutionReviewTapped: () -> Void
+    @State private var completionAnchor: CGRect = .zero
     let onCreateTask: () -> Void
     let taskDetailTransition: Namespace.ID
     let onOpenTaskDetail: (TaskDetailRoute) -> Void
-    let onCompletedHistoryTapped: (CompletedHistoryFilter) -> Void
+    let onCompletedRecordsTapped: (HomeCompletionScope) -> Void
     var onInteractionChanged: ((Bool) -> Void)? = nil
-    @State private var isCompletedSectionVisible = true
+    @State private var expandedTimelineID: UUID?
     @State private var highlightedTaskID: UUID?
     @State private var isTimelineReorderingActive = false
     @State private var hasHandledInitialSelectedDateTask = false
     @State private var pendingFocusTaskID: UUID?
-    @State private var timelinePosition = ScrollPosition(edge: .top)
+    @State private var timelinePosition = ScrollPosition(idType: String.self, edge: .top)
     @State private var timelineDateBarSelection = HomeTimelineDateBarSelection()
     @State private var timelineDateBarBoundaryMaxY: CGFloat = 0
+    @State private var timelineViewportHeight: CGFloat = 0
+    @State private var timelineViewportBottom: CGFloat?
     @State private var modeTaskRowsPresented = false
     @State private var deletingTaskIDs: Set<UUID> = []
 
     private let timelineRowHorizontalInset: CGFloat = AppTheme.spacing.xl
     private let timelineRowVerticalInset = TaskMorphListSpacing.compactExternalInset
-    private let timelineBottomInset: CGFloat = 24
+    private func disclosureAnimation(opening: Bool) -> Animation? {
+        guard !reduceMotion else { return nil }
+        return TodoDisclosureMotion.animation(opening: opening)
+    }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            GradientGridBackground(
-                showsAmbientParticles: true,
-                ambientParticlesEnabled: appContext.ambientBackgroundSettings.isEnabled,
-                ambientParticlesOpacity: currentSurface == .screenshots ? 0 : 1,
-                isParticleMotionSuppressed: isAmbientParticleMotionSuppressed,
-                isSurfaceVisible: isRootSurfaceVisible && currentSurface != .screenshots
-            )
-            homeTabs
+        AmbientParticleHost(
+            isEnabled: appContext.ambientBackgroundSettings.isEnabled,
+            isMotionSuppressed: isAmbientParticleMotionSuppressed,
+            isSurfaceVisible: isRootSurfaceVisible && currentSurface != .screenshots
+        ) { particles in
+            homeTabs(particles: particles)
+                .allowsHitTesting(!isCompletionMenuPresented)
+                .accessibilityHidden(isCompletionMenuPresented)
+        }
+        .overlay {
+            if currentSurface == .today, !viewModel.isBatchSelecting, !completionAnchor.isEmpty,
+               isCompletionMenuPresented || (initialTimelineReady && nonBlockingStatusMessage == nil) {
+                HomeCompletionMenu(
+                    viewModel: viewModel,
+                    globalSlot: completionAnchor,
+                    isPresented: $isCompletionMenuPresented,
+                    dismissRevision: completionMenuDismissRevision,
+                    transition: completionTransition,
+                    onExecutionReview: onExecutionReviewTapped,
+                    onRecords: onCompletedRecordsTapped
+                )
+            }
         }
         .font(AppTheme.typography.body)
         .task {
@@ -170,29 +104,6 @@ struct HomeView: View {
             HomeOverdueSummarySheet(viewModel: viewModel)
                 .modifier(ScreenshotBackgroundBlur())
         }
-        .sheet(
-            isPresented: Binding(
-                get: { viewModel.isWeeklyCompletedSheetPresented },
-                set: { if !$0 { viewModel.dismissWeeklyCompletedSheet() } }
-            )
-        ) {
-            WeeklyCompletedSheet(
-                items: viewModel.weeklyCompletedSheetItems,
-                count: viewModel.weeklyCompletedEntryCount,
-                isLoading: viewModel.isWeeklyCompletedSheetLoading,
-                didFailLoading: viewModel.didFailLoadingWeeklyCompletedSheet,
-                weekdayLabel: { viewModel.weekdayLabel(for: $0) },
-                onOpenFullHistory: {
-                    viewModel.dismissWeeklyCompletedSheet()
-                    onCompletedHistoryTapped(.week)
-                },
-                onRefresh: {
-                    await viewModel.loadWeeklyCompletedSheet()
-                }
-            )
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
         .sheet(item: Binding(
             get: { viewModel.dateArrangementSession },
             set: { if $0 == nil { viewModel.discardDateArrangement() } }
@@ -217,22 +128,25 @@ struct HomeView: View {
                 }
             )
         }
-        .onAppear {
-            isCompletedSectionVisible = true
-        }
         .onDisappear {
             modeTaskRowsPresented = true
-            isWeeklyReviewMenuPresented = false
             viewModel.cancelBatchSelection()
             onInteractionChanged?(false)
         }
         .onChange(of: currentSurface) { _, _ in
+            expandedTimelineID = nil
             modeTaskRowsPresented = true
-            dismissWeeklyReviewMenu(restoresAccessibilityFocus: false)
+            isCompletionMenuPresented = false
         }
         .onChange(of: viewModel.selectedDateKey) { _, _ in
-            dismissWeeklyReviewMenu(restoresAccessibilityFocus: false)
+            expandedTimelineID = nil
             viewModel.cancelBatchSelection()
+        }
+        .onChange(of: viewModel.isBatchSelecting) { _, selecting in
+            if selecting {
+                expandedTimelineID = nil
+                isCompletionMenuPresented = false
+            }
         }
         .onChange(of: appContext.startupRestorePresentationState) { oldValue, newValue in
             guard oldValue.isVisible, newValue == .idle else { return }
@@ -244,10 +158,9 @@ struct HomeView: View {
 
     private var isAmbientParticleMotionSuppressed: Bool {
         viewModel.isOverdueSheetPresented
-            || viewModel.isWeeklyCompletedSheetPresented
             || viewModel.dateArrangementSession != nil
             || isScreenshotPeekPresented
-            || isWeeklyReviewMenuPresented
+            || isCompletionMenuPresented
     }
 
     private var showsStartupRestoreStatus: Bool {
@@ -322,16 +235,24 @@ struct HomeView: View {
     }
 
     private func activateTab(_ tab: RootSurface) {
-        guard isRootSurfaceVisible, !hidesTabBar, !isWeeklyReviewMenuPresented else { return }
+        guard isRootSurfaceVisible, !hidesTabBar, !isCompletionMenuPresented else { return }
         appContext.router.selectTab(tab)
     }
 
-    private var homeTabs: some View {
-        TabView(selection: Binding(get: { currentSurface }, set: activateTab)) {
+    private func homeTabs(particles: AmbientParticleLayer) -> some View {
+        let activeTab = currentSurface
+        return TabView(selection: Binding(get: { currentSurface }, set: activateTab)) {
             ForEach(RootSurface.allCases, id: \.self) { surface in
                 Tab(value: surface) {
                     tabPage(surface)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .background {
+                            // A system tab can provide an opaque canvas. Draw above
+                            // that canvas but below all scroll content and controls.
+                            GradientGridBackground(
+                                particles: surface == activeTab && surface != .screenshots ? particles : nil
+                            )
+                        }
                         .toolbar(.hidden, for: .tabBar)
                 } label: {
                     Text(surface.tabTitle)
@@ -350,7 +271,7 @@ struct HomeView: View {
             routinesModeContent
         case .screenshots:
             ScreenshotGallery(
-                viewModel: viewModel, scroll: $screenshotScroll, zoomNamespace: galleryTransition,
+                viewModel: viewModel,
                 detailTransition: screenshotDetailTransition, onOpen: onOpenTaskDetail
             )
             .onScrollPhaseChange { _, phase in
@@ -365,11 +286,23 @@ struct HomeView: View {
     private struct TimelineContent {
         let sections: [HomeTimelineSection]
         let sectionIDs: [String]
-        let completed: [HomeTimelineEntry]
         let overdueCount: Int
         let wave: HomeModeTimelineWaveSequence
 
-        var isEmpty: Bool { sections.isEmpty && completed.isEmpty && overdueCount == 0 }
+        var isEmpty: Bool { sections.isEmpty && overdueCount == 0 }
+
+        // Only ordering fields can move an expanded task. Checking off a
+        // subtask in a long list must not scroll the reader back to its title.
+        struct ExpandedLocation: Equatable {
+            let presentationID: String
+            let isUrgent: Bool
+            let time: String
+        }
+
+        func expandedLocation(for id: UUID?) -> ExpandedLocation? {
+            guard let id, let row = sections.lazy.flatMap(\.entries).first(where: { $0.id == id }) else { return nil }
+            return ExpandedLocation(presentationID: row.presentationID, isUrgent: row.isUrgent, time: row.timeText)
+        }
 
         func dateBarSection(for id: String?) -> HomeTimelineSection? {
             guard let id else { return sections.first }
@@ -379,20 +312,8 @@ struct HomeView: View {
         @MainActor init(_ model: HomeViewModel) {
             sections = model.activeTimelineSections
             sectionIDs = sections.map(\.id)
-            completed = model.completedTimelineEntries
             overdueCount = model.isViewingToday ? model.overdueEntryCount : 0
-            let showsWeeklySummary: Bool
-            if #available(iOS 26.0, *) {
-                showsWeeklySummary = sections.isEmpty && model.hasWeeklyCompletedEntries
-            } else {
-                showsWeeklySummary = model.hasWeeklyCompletedEntries
-            }
-            wave = HomeModeTimelineWaveSequence(
-                activeTaskIDs: sections.flatMap { $0.entries.map(\.itemID) },
-                completedTaskIDs: completed.map(\.itemID),
-                includesWeeklyCompletedSummary: showsWeeklySummary,
-                includesDateHeader: !sections.isEmpty
-            )
+            wave = HomeModeTimelineWaveSequence(activeTaskIDs: sections.flatMap { $0.entries.map(\.itemID) })
         }
     }
 
@@ -429,6 +350,9 @@ struct HomeView: View {
                 }
                 .onScrollPhaseChange { _, phase in reportScrollInteraction(phase, routines: false) }
                 .onDisappear { reportScrollInteraction(.idle, routines: false) }
+                .safeAreaBar(edge: .top, alignment: .trailing, spacing: 0) {
+                    emptyCompletionBar
+                }
                 .id("empty-\(viewModel.selectedDateKey)")
                 .scrollIndicators(.hidden)
                 .applySoftScrollEdgeTransition()
@@ -463,6 +387,11 @@ struct HomeView: View {
                     .padding(.top, AppTheme.spacing.sm)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .zIndex(4)
+            }
+        }
+        .onChange(of: timeline.wave.activeTaskIDs) { _, ids in
+            if let expandedTimelineID, !ids.contains(expandedTimelineID) {
+                self.expandedTimelineID = nil
             }
         }
         .animation(.spring(response: 0.28, dampingFraction: 0.88), value: viewModel.selectedDateKey)
@@ -596,6 +525,7 @@ struct HomeView: View {
 
     private func completeTimelineEntry(_ entry: HomeTimelineEntry) {
         Task { @MainActor in
+            await viewModel.waitForQuickChanges(for: entry.itemID)
             await viewModel.completeItem(entry.itemID)
         }
     }
@@ -640,6 +570,8 @@ struct HomeView: View {
                                 }
                                 if let section = timeline.dateBarSection(for: timelineDateBarSelection.activeSectionID) {
                                     timelineDateBar(section, waveSequence: timeline.wave)
+                                } else {
+                                    emptyCompletionBar
                                 }
                             }
                         }
@@ -695,6 +627,9 @@ struct HomeView: View {
         usesDateBar: Bool
     ) -> some View {
         let waveSequence = timeline.wave
+        let disclosure = TodoDisclosureScrollBehavior(
+            dateBarBottom: timelineDateBarBoundaryMaxY, bottomBarTop: bottomBarTop
+        )
         return ScrollView {
             LazyVStack(
                 alignment: .leading,
@@ -706,64 +641,35 @@ struct HomeView: View {
                         timelineRows(
                             section.entries,
                             waveSequence: waveSequence,
-                            rowTransition: activeRowTransition,
-                            scrollProxy: scrollProxy
+                            rowTransition: activeRowTransition
                         )
                     } header: {
                         timelineSectionHeader(section, timeline: timeline, usesDateBar: usesDateBar)
                     }
                 }
 
-                if timeline.completed.isEmpty == false {
-                    todayCompletedHeader(count: timeline.completed.count)
-                        .padding(
-                            EdgeInsets(
-                                top: AppTheme.hierarchy.spacing.component,
-                                leading: timelineRowHorizontalInset,
-                                bottom: AppTheme.hierarchy.spacing.related,
-                                trailing: timelineRowHorizontalInset
-                            )
-                        )
-                        .homeModeTaskWave(progress: modeTaskRowsPresented ? 1 : 0)
-                        .animation(
-                            modeTaskRowAnimation(
-                                index: waveSequence.todayCompletedHeaderIndex ?? 0,
-                                taskCount: waveSequence.elementCount
-                            ),
-                            value: modeTaskRowsPresented
-                        )
-
-                    completedTimelineSection(timeline, scrollProxy: scrollProxy)
-                }
-
-                if timeline.wave.includesWeeklyCompletedSummary {
-                    completedVisibilityButton
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(
-                            EdgeInsets(
-                                top: timeline.completed.isEmpty
-                                    ? AppTheme.hierarchy.spacing.component
-                                    : AppTheme.hierarchy.spacing.related,
-                                leading: timelineRowHorizontalInset,
-                                bottom: timelineBottomInset,
-                                trailing: timelineRowHorizontalInset
-                            )
-                        )
-                        .homeModeTaskWave(progress: modeTaskRowsPresented ? 1 : 0)
-                        .animation(
-                            modeTaskRowAnimation(
-                                index: waveSequence.weeklyCompletedSummaryIndex ?? 0,
-                                taskCount: waveSequence.elementCount
-                            ),
-                            value: modeTaskRowsPresented
-                        )
-                } else if timeline.completed.isEmpty {
-                    Color.clear
-                        .frame(height: max(64, timelineBottomInset))
-                }
+                Color.clear.frame(height: disclosure.trailingSpace(viewport: timelineViewportHeight))
             }
+            .scrollTargetLayout()
+            // Keep a scrollable range before the first disclosure. Otherwise a
+            // short list can discard the request while its content is growing.
+            .frame(minHeight: timelineViewportHeight + TodoDisclosureScrollBehavior.scrollReserve,
+                   alignment: .top)
+        }
+        .scrollTargetBehavior(disclosure)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            geometry.containerSize.height
+        } action: { _, height in
+            timelineViewportHeight = height
         }
         .scrollPosition($timelinePosition)
+        .onChange(of: timeline.expandedLocation(for: expandedTimelineID)) { previous, source in
+            // Only a subsequent change of sort order needs a new scroll request.
+            guard previous != nil, let source, isRootSurfaceVisible, currentSurface == .today else { return }
+            withAnimation(disclosureAnimation(opening: true)) {
+                scrollProxy.scrollTo(source.presentationID, anchor: .bottom)
+            }
+        }
         .onChange(of: appContext.router.scrollToTopRevision) { _, _ in
             guard currentSurface == .today else { return }
             withAnimation(reduceMotion ? nil : .smooth) { timelinePosition.scrollTo(edge: .top) }
@@ -773,7 +679,13 @@ struct HomeView: View {
         .defaultScrollAnchor(.top, for: .alignment)
         .scrollIndicators(.hidden)
         .safeAreaPadding(.top, 0)
-        .safeAreaPadding(.bottom, 0)
+        .safeAreaPadding(.bottom, disclosure.bottomPadding(viewportBottom: timelineViewportBottom))
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            // Measure the fixed scroll frame outside our own padding, not a moving row.
+            proxy.frame(in: .global).maxY
+        } action: { bottom in
+            timelineViewportBottom = bottom
+        }
     }
 
     @ViewBuilder
@@ -815,18 +727,18 @@ struct HomeView: View {
 
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
-                        weeklyReviewMenuTrigger
+                        completionMenuSlot
                     }
                 }
                 .padding(.horizontal, timelineRowHorizontalInset)
                 .padding(.vertical, AppTheme.spacing.xs)
             } else {
-                HStack(alignment: .firstTextBaseline, spacing: AppTheme.spacing.sm) {
+                HStack(spacing: AppTheme.spacing.sm) {
                     timelineDateBarTitle(section, waveSequence: waveSequence)
 
                     Spacer(minLength: AppTheme.spacing.sm)
 
-                    weeklyReviewMenuTrigger
+                    completionMenuSlot
                 }
                 .padding(.horizontal, timelineRowHorizontalInset)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -845,6 +757,7 @@ struct HomeView: View {
         waveSequence: HomeModeTimelineWaveSequence
     ) -> some View {
         HomeTimelineDateSectionHeaderContent(section: section)
+            .accessibilityIdentifier("together.home.current-date")
             .contentTransition(reduceMotion ? .opacity : .numericText())
             .animation(timelineDateBarContentAnimation, value: section.id)
             .homeModeTaskWave(progress: modeTaskRowsPresented ? 1 : 0)
@@ -857,84 +770,24 @@ struct HomeView: View {
             )
     }
 
-    private var weeklyReviewMenuTrigger: some View {
-        ZStack(alignment: .trailing) {
-            Button {
-                toggleWeeklyReviewMenu()
-            } label: {
-                HStack(alignment: .firstTextBaseline, spacing: AppTheme.hierarchy.spacing.inline) {
-                    Text("本周")
+    private var emptyCompletionBar: some View {
+        completionMenuSlot
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.horizontal, timelineRowHorizontalInset)
+    }
 
-                    Text(verbatim: String(displayedWeeklyCompletedEntryCount))
-                        .monospacedDigit()
-                        .contentTransition(reduceMotion ? .opacity : .numericText())
-
-                    Image(systemName: "chevron.down")
-                        .font(AppTheme.typography.scaled(8, weight: .semibold, relativeTo: .caption2))
-                        .accessibilityHidden(true)
-                }
-                .font(AppTheme.typography.hierarchy(.supporting, weight: .medium))
-                .fontDesign(.rounded)
-                .foregroundStyle(AppTheme.colors.textTertiary)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
-                .contentShape(Rectangle())
+    // Reserve the date-bar slot without painting a second button under the morphing surface.
+    private var completionMenuSlot: some View {
+        HomeCompletionLabel()
+            .hidden()
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .global)
+            } action: { frame in
+                if !frame.isEmpty, frame != completionAnchor { completionAnchor = frame }
             }
-            .buttonStyle(HomeWeeklyReviewTriggerButtonStyle(reduceMotion: reduceMotion))
-            .opacity(isWeeklyReviewMenuPresented ? 0 : 1)
-            .scaleEffect(
-                reduceMotion || !isWeeklyReviewMenuPresented ? 1 : 0.72,
-                anchor: .trailing
-            )
-            .accessibilityFocused($weeklyReviewMenuFocus, equals: .trigger)
-            .accessibilityLabel("本周已完成")
-            .accessibilityValue(
-                "\(displayedWeeklyCompletedEntryCount) 项，菜单\(isWeeklyReviewMenuPresented ? "已展开" : "已收起")"
-            )
-            .accessibilityHint(isWeeklyReviewMenuPresented ? "轻点收起菜单" : "轻点查看本周完成与执行回顾")
-        }
-        .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
-        .background {
-            Color.clear
-                .onGeometryChange(for: CGRect.self) { proxy in
-                    proxy.frame(in: .global)
-                } action: { frame in
-                    guard frame != weeklyReviewMenuSourceFrame else { return }
-                    weeklyReviewMenuSourceFrame = frame
-                }
-        }
-        .animation(timelineDateBarContentAnimation, value: displayedWeeklyCompletedEntryCount)
-        .animation(weeklyReviewMenuAnimation, value: isWeeklyReviewMenuPresented)
-    }
-
-    private var weeklyReviewMenuAnimation: Animation {
-        reduceMotion
-            ? .easeInOut(duration: 0.14)
-            : .smooth(duration: 0.22, extraBounce: 0)
-    }
-
-    private func toggleWeeklyReviewMenu() {
-        HomeInteractionFeedback.selection()
-        let willPresent = !isWeeklyReviewMenuPresented
-        isWeeklyReviewMenuPresented = willPresent
-
-        if willPresent {
-            Task { @MainActor in
-                await Task.yield()
-                weeklyReviewMenuFocus = .completed
-            }
-        } else {
-            weeklyReviewMenuFocus = .trigger
-        }
-    }
-
-    private func dismissWeeklyReviewMenu(restoresAccessibilityFocus: Bool) {
-        guard isWeeklyReviewMenuPresented else { return }
-        isWeeklyReviewMenuPresented = false
-        if restoresAccessibilityFocus {
-            weeklyReviewMenuFocus = .trigger
-        }
+            .frame(minHeight: 44)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -994,61 +847,43 @@ struct HomeView: View {
         .accessibilityHint("退出任务排序模式")
     }
 
-    @ViewBuilder
-    private func completedTimelineSection(_ timeline: TimelineContent, scrollProxy: ScrollViewProxy) -> some View {
-        timelineRows(
-            timeline.completed,
-            waveSequence: timeline.wave,
-            rowTransition: completedRowTransition,
-            sectionVisibility: CompletedSectionVisibility(
-                isVisible: isCompletedSectionVisible,
-                count: timeline.completed.count
-            ),
-            scrollProxy: scrollProxy
-        )
-    }
-
-    private var displayedWeeklyCompletedEntryCount: Int {
-        viewModel.weeklyCompletedEntryCount
-    }
-
-    private func todayCompletedHeader(count: Int) -> some View {
-        HStack(spacing: AppTheme.hierarchy.spacing.related) {
-            Text("今天已完成")
-                .font(AppTheme.typography.hierarchy(.supporting, weight: .semibold))
-                .foregroundStyle(AppTheme.colors.body.opacity(0.58))
-
-            Text("\(count)")
-                .font(AppTheme.typography.hierarchy(.micro, weight: .bold))
-                .foregroundStyle(AppTheme.colors.body.opacity(0.46))
-                .frame(minWidth: 20, minHeight: 20)
-                .background(
-                    Circle()
-                        .fill(AppTheme.colors.surfaceElevated.opacity(0.86))
-                )
+    private func toggleInlineTask(_ entry: HomeTimelineEntry) {
+        HomeInteractionFeedback.soft()
+        withAnimation(disclosureAnimation(opening: expandedTimelineID == nil)) {
+            if expandedTimelineID != nil {
+                expandedTimelineID = nil
+            } else {
+                expandedTimelineID = entry.id
+                // The behavior resolves this explicit request against the measured
+                // clear area in the same transaction as the change in row height.
+                timelinePosition.scrollTo(id: entry.presentationID, anchor: .bottom)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .center)
     }
 
-    @ViewBuilder
     private func timelineRows(
         _ entries: [HomeTimelineEntry],
         waveSequence: HomeModeTimelineWaveSequence,
-        rowTransition: AnyTransition? = nil,
-        sectionVisibility: CompletedSectionVisibility? = nil,
-        scrollProxy: ScrollViewProxy
+        rowTransition: AnyTransition? = nil
     ) -> some View {
         ForEach(entries.enumerated(), id: \.element.presentationID) { index, entry in
-            timelineRow(
-                entry: entry,
-                isDetailPresented: false,
-                isDetailExpanded: false,
-                motion: .compact,
-                scrollProxy: scrollProxy
-            )
+            let expanded = expandedTimelineID == entry.id && !viewModel.isBatchSelecting
+            let outside = expandedTimelineID != nil && !expanded && !viewModel.isBatchSelecting
+            let draft = expanded ? viewModel.timelineDraft(for: entry.id) : nil
+            let updating = viewModel.isUpdatingTimelineItem(entry.id)
+            VStack(alignment: .leading, spacing: 0) {
+                timelineRow(entry: entry, draft: draft)
+                if let draft {
+                    TodoQuickActions(entry: entry, draft: draft, viewModel: viewModel) { change in
+                        viewModel.submitQuickChange(change, for: entry.id)
+                    }
+                    .transition(reduceMotion ? .identity : .todoDisclosure)
+                }
+            }
+            .disabled(viewModel.isUpdatingTaskFollow(entry.id))
             .modifier(
                 TimelineSwipeActionsModifier(
-                    isEnabled: entry.isCompleted == false && viewModel.isBatchSelecting == false,
+                    isEnabled: !updating && !entry.isCompleted && !viewModel.isBatchSelecting,
                     canDelete: viewModel.canDeleteItem(entry.itemID),
                     snoozeTitle: viewModel.primarySnoozeTitle,
                     snoozeAccessibilityTitle: viewModel.primarySnoozeAccessibilityTitle,
@@ -1062,7 +897,7 @@ struct HomeView: View {
                 )
             )
             .contextMenu {
-                if viewModel.isBatchSelecting == false, viewModel.canBeginDateArrangement(entry.itemID) {
+                if !updating, !viewModel.isBatchSelecting, viewModel.canBeginDateArrangement(entry.itemID) {
                     Button {
                         HomeInteractionFeedback.selection()
                         viewModel.beginDateArrangement(from: entry.itemID)
@@ -1070,7 +905,7 @@ struct HomeView: View {
                         Label("安排到多个日期", systemImage: "calendar.badge.plus")
                     }
                 }
-                if viewModel.isBatchSelecting == false, entry.isCompleted == false {
+                if !updating, !viewModel.isBatchSelecting, !entry.isCompleted {
                     if viewModel.canBeginBatchSelection(entry.itemID) {
                         Button {
                             HomeInteractionFeedback.selection()
@@ -1112,16 +947,35 @@ struct HomeView: View {
                     }
                 }
             }
-            .id(entry.presentationID)
-            .padding(
-                EdgeInsets(
-                    top: timelineRowVerticalInset,
-                    leading: timelineRowHorizontalInset,
-                    bottom: timelineRowVerticalInset,
-                    trailing: timelineRowHorizontalInset
-                )
-            )
+            .padding(.horizontal, timelineRowHorizontalInset - 12)
+            .padding(.top, expanded ? 8 : 0)
+            .padding(.bottom, expanded ? 12 : 0)
+            .background {
+                TodoInlineSurface().opacity(expanded ? 1 : 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, expanded && index > 0 ? 10 : timelineRowVerticalInset)
+            .padding(.bottom, expanded && index + 1 < entries.count ? 12 : timelineRowVerticalInset)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .allowsHitTesting(!outside)
+            .accessibilityHidden(outside)
+            .overlay {
+                if outside {
+                    // Consume the first tap anywhere in a different row, including
+                    // its checkbox, screenshot and whitespace, without blocking drags.
+                    Button {
+                        guard expandedTimelineID != nil else { return }
+                        toggleInlineTask(entry)
+                    } label: {
+                        Color.clear.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("收起当前任务")
+                    .accessibilityIdentifier("together.todo.dismiss")
+                    .transition(.identity)
+                }
+            }
+            .id(entry.presentationID)
             .insertedListItemMotion(
                 isInserted: viewModel.isAnimatingInsertion(for: entry.itemID),
                 onAnimationCompleted: {
@@ -1134,9 +988,6 @@ struct HomeView: View {
                     ? taskRemovalTransition
                     : .opacity
             )
-            .applyCompletedSectionVisibility(
-                sectionVisibility.map { $0.rowVisibility(for: index) }
-            )
             .homeModeTaskWave(progress: modeTaskRowsPresented ? 1 : 0)
             .animation(
                 modeTaskRowAnimation(
@@ -1148,30 +999,31 @@ struct HomeView: View {
         }
     }
 
-    private func timelineRow(
-        entry: HomeTimelineEntry,
-        isDetailPresented: Bool,
-        isDetailExpanded: Bool,
-        motion: TaskExpansionMotion,
-        scrollProxy: ScrollViewProxy
-    ) -> some View {
+    private func timelineRow(entry: HomeTimelineEntry, draft: TaskDraft?) -> some View {
         HomeTimelineRow(
             entry: entry,
             isAnimatingCompletion: viewModel.isAnimatingCompletion(for: entry.itemID, on: viewModel.selectedDate),
             isAnimatingReopening: viewModel.isAnimatingReopening(for: entry.itemID, on: viewModel.selectedDate),
-            isDetailPresented: isDetailPresented,
-            isDetailExpanded: isDetailExpanded,
-            isUrgent: isDetailPresented ? (viewModel.inlineDetailDraft?.isUrgent ?? entry.isUrgent) : entry.isUrgent,
+            isDetailPresented: false,
+            isDetailExpanded: false,
+            isUrgent: draft?.isUrgent ?? entry.isUrgent,
             isFollowed: viewModel.item(for: entry.itemID)?.isFollowed == true,
-            expandedTitle: isDetailPresented ? (viewModel.inlineDetailDraft?.title ?? entry.title) : entry.title,
-            expandedNotes: isDetailPresented ? (viewModel.inlineDetailDraft?.notes ?? entry.notes) : entry.notes,
+            expandedTitle: entry.title,
+            expandedNotes: entry.notes,
             isEditingNotes: false,
-            motion: motion,
+            motion: .compact,
             requestsInitialTitleFocus: false,
             isBatchSelecting: viewModel.isBatchSelecting,
             isBatchSelectable: viewModel.canBatchSelect(entry.itemID),
             isBatchSelected: viewModel.batchSelectedItemIDs.contains(entry.itemID),
             taskDetailTransition: taskDetailTransition,
+            onEditTask: draft == nil ? nil : {
+                Task { @MainActor in
+                    await viewModel.waitForQuickChanges(for: entry.id)
+                    guard expandedTimelineID == entry.id, isRootSurfaceVisible else { return }
+                    onOpenTaskDetail(.todo(entry.id))
+                }
+            },
             onToggleCompletion: {
                 if viewModel.isBatchSelecting {
                     HomeInteractionFeedback.selection()
@@ -1188,7 +1040,7 @@ struct HomeView: View {
                     HomeInteractionFeedback.selection()
                     viewModel.toggleBatchSelection(entry.itemID)
                 } else {
-                    onOpenTaskDetail(.todo(entry.itemID))
+                    toggleInlineTask(entry)
                 }
             },
             onUpdateTitle: viewModel.updateDraftTitle,
@@ -1233,7 +1085,7 @@ struct HomeView: View {
                     .frame(width: 120, height: 120)
                     .accessibilityHidden(true)
 
-                Text("还没有任务")
+                Text("暂无待办")
                     .font(AppTheme.typography.sized(17, weight: .semibold))
                     .foregroundStyle(AppTheme.colors.body.opacity(0.6))
 
@@ -1259,32 +1111,9 @@ struct HomeView: View {
                 )
             }
             .buttonStyle(.plain)
-
-            if viewModel.hasWeeklyCompletedEntries {
-                completedVisibilityButton
-                    .homeModeTaskWave(progress: modeTaskRowsPresented ? 1 : 0)
-                    .animation(modeTaskRowAnimation(index: 0, taskCount: 1), value: modeTaskRowsPresented)
-            }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 60)
-    }
-
-    private var completedVisibilityButton: some View {
-        Button {
-            HomeInteractionFeedback.selection()
-            Task {
-                await viewModel.presentWeeklyCompletedSheet()
-            }
-        } label: {
-            Text("本周已完成 \(displayedWeeklyCompletedEntryCount) 项")
-                .font(AppTheme.typography.scaled(13, weight: .medium, relativeTo: .footnote))
-                .foregroundStyle(AppTheme.colors.body.opacity(0.58))
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("打开本周已完成任务")
     }
 
     private func modeTaskRowAnimation(index: Int, taskCount: Int) -> Animation {
@@ -1307,48 +1136,6 @@ struct HomeView: View {
         )
     }
 
-    private var completedRowTransition: AnyTransition {
-        .asymmetric(
-            insertion: .modifier(
-                active: VerticalMotionModifier(offsetY: -8, scale: 1, opacity: 0),
-                identity: VerticalMotionModifier(offsetY: 0, scale: 1, opacity: 1)
-            ),
-            removal: .opacity
-        )
-    }
-
-}
-
-private struct HomeWeeklyReviewTriggerButtonStyle: ButtonStyle {
-    let reduceMotion: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(reduceMotion || !configuration.isPressed ? 1 : 0.96)
-            .opacity(configuration.isPressed ? 0.76 : 1)
-            .animation(
-                reduceMotion
-                    ? .easeInOut(duration: 0.10)
-                    : .smooth(duration: 0.16, extraBounce: 0),
-                value: configuration.isPressed
-            )
-    }
-}
-
-struct HomeWeeklyReviewMenuRowButtonStyle: ButtonStyle {
-    let reduceMotion: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(reduceMotion || !configuration.isPressed ? 1 : 0.96, anchor: .trailing)
-            .opacity(configuration.isPressed ? 0.72 : 1)
-            .animation(
-                reduceMotion
-                    ? .easeInOut(duration: 0.10)
-                    : .smooth(duration: 0.16, extraBounce: 0),
-                value: configuration.isPressed
-            )
-    }
 }
 
 #if DEBUG
@@ -1378,23 +1165,21 @@ private func makeHomePreview(selectedDateOffset: Int? = nil) -> some View {
 
 private struct HomePreviewContainer: View {
     let context: AppContext
-    @State private var isWeeklyReviewMenuPresented = false
-    @State private var weeklyReviewMenuSourceFrame: CGRect = .zero
-    @AccessibilityFocusState private var weeklyReviewMenuFocus: HomeWeeklyReviewMenuFocus?
+    @State private var isCompletionMenuPresented = false
     @Namespace private var taskDetailTransition
 
     var body: some View {
         HomeView(
             viewModel: context.homeViewModel,
             routinesViewModel: context.routinesViewModel,
-            galleryTransition: taskDetailTransition,
-            isWeeklyReviewMenuPresented: $isWeeklyReviewMenuPresented,
-            weeklyReviewMenuSourceFrame: $weeklyReviewMenuSourceFrame,
-            weeklyReviewMenuFocus: $weeklyReviewMenuFocus,
+            isCompletionMenuPresented: $isCompletionMenuPresented,
+            completionMenuDismissRevision: 0,
+            completionTransition: taskDetailTransition,
+            onExecutionReviewTapped: {},
             onCreateTask: {},
             taskDetailTransition: taskDetailTransition,
             onOpenTaskDetail: { _ in },
-            onCompletedHistoryTapped: { _ in }
+            onCompletedRecordsTapped: { _ in }
         )
     }
 }
@@ -1515,26 +1300,40 @@ enum HomeTimelineSubtitleText {
 }
 
 struct HomeTimelineRowDisplayText: Equatable {
-    let primarySubtitle: String
-    let propertyText: String?
+    let note: String?
+    let summary: String?
+
+    var primarySubtitle: String { note ?? summary ?? "" }
+    var propertyText: String? { note == nil ? nil : summary }
+
+    init(notes: String?, properties: String, expanded: Bool) {
+        let trimmed = notes?.trimmingCharacters(in: .whitespacesAndNewlines)
+        note = trimmed?.isEmpty == false ? trimmed : nil
+        summary = expanded || properties.isEmpty ? nil : properties
+    }
 
     static func text(for entry: HomeTimelineEntry) -> HomeTimelineRowDisplayText {
         text(for: entry, notes: entry.notes)
     }
 
-    static func text(for entry: HomeTimelineEntry, notes: String?) -> HomeTimelineRowDisplayText {
-        let trimmedNotes = notes?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let noteText: String? = if let trimmedNotes, trimmedNotes.isEmpty == false {
-            trimmedNotes
-        } else {
-            nil
-        }
-
-        let propertyText = HomeTimelineSubtitleText.propertyText(for: entry)
-        return HomeTimelineRowDisplayText(
-            primarySubtitle: noteText ?? propertyText,
-            propertyText: noteText != nil && propertyText.isEmpty == false ? propertyText : nil
+    static func text(for entry: HomeTimelineEntry, notes: String?, expanded: Bool = false) -> HomeTimelineRowDisplayText {
+        HomeTimelineRowDisplayText(
+            notes: notes,
+            properties: HomeTimelineSubtitleText.propertyText(for: entry),
+            expanded: expanded
         )
+    }
+}
+
+struct TaskCompletionOutline: View {
+    static let normalColor = AppTheme.colors.body.opacity(0.30)
+    var color = TaskCompletionOutline.normalColor
+    var emphasized = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .strokeBorder(color, lineWidth: emphasized ? 1.4 : 1.2)
+            .frame(width: 24, height: 24)
     }
 }
 
@@ -1611,11 +1410,7 @@ struct TaskSharedElementVisual: View {
 
     private var completionMark: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(
-                    content.isCompleted ? Color.clear : AppTheme.colors.body.opacity(0.30),
-                    lineWidth: 1.2
-                )
+            TaskCompletionOutline(color: content.isCompleted ? .clear : TaskCompletionOutline.normalColor)
             if content.isCompleted {
                 Image(systemName: "checkmark")
                     .font(AppTheme.typography.sized(17, weight: .bold))
@@ -1781,6 +1576,7 @@ struct HomeTimelineRow: View {
     let isBatchSelectable: Bool
     let isBatchSelected: Bool
     let taskDetailTransition: Namespace.ID?
+    let onEditTask: (() -> Void)?
     let inputCommitRequestRevision: UInt
     let onToggleCompletion: () -> Void
     let onOpenDetail: () -> Void
@@ -1821,6 +1617,7 @@ struct HomeTimelineRow: View {
         isBatchSelectable: Bool = false,
         isBatchSelected: Bool = false,
         taskDetailTransition: Namespace.ID? = nil,
+        onEditTask: (() -> Void)? = nil,
         inputCommitRequestRevision: UInt = 0,
         onToggleCompletion: @escaping () -> Void,
         onOpenDetail: @escaping () -> Void,
@@ -1846,6 +1643,7 @@ struct HomeTimelineRow: View {
         self.isBatchSelectable = isBatchSelectable
         self.isBatchSelected = isBatchSelected
         self.taskDetailTransition = taskDetailTransition
+        self.onEditTask = onEditTask
         self.inputCommitRequestRevision = inputCommitRequestRevision
         self.onToggleCompletion = onToggleCompletion
         self.onOpenDetail = onOpenDetail
@@ -1890,9 +1688,24 @@ struct HomeTimelineRow: View {
                         : (entry.isCompleted ? "恢复\(entry.title)" : "完成\(entry.title)")
                 )
             } content: {
-                HStack(spacing: 8) {
+                HStack(alignment: onEditTask == nil ? .center : .taskTitleCenter,
+                       spacing: AppTheme.hierarchy.spacing.related) {
                     titleContent
-                    if !isBatchSelecting {
+                    if let onEditTask {
+                        Button(action: onEditTask) {
+                            TaskAttributeLabel(
+                                title: "编辑", isConfigured: true, actionIcon: .edit,
+                                usesContinuousCapsule: true, horizontalPadding: 10,
+                                isFocusForeground: true, usesLightweightBackground: true
+                            )
+                        }
+                        .buttonStyle(TaskMorphAttributeButtonStyle())
+                        .fixedSize()
+                        .accessibilityLabel("编辑")
+                        .accessibilityHint("打开完整详情，编辑标题、备注和子任务")
+                        .accessibilityIdentifier("together.todo.edit")
+                        .alignmentGuide(.taskTitleCenter) { $0[VerticalAlignment.center] }
+                    } else if !isBatchSelecting {
                         TaskScreenshotButton(taskID: entry.itemID)
                     }
                 }
@@ -2045,7 +1858,7 @@ struct HomeTimelineRow: View {
     }
 
     private var rowDisplayText: HomeTimelineRowDisplayText {
-        HomeTimelineRowDisplayText.text(for: entry, notes: visibleNotes)
+        HomeTimelineRowDisplayText.text(for: entry, notes: visibleNotes, expanded: onEditTask != nil)
     }
 
     private var visibleNotes: String? {
@@ -2079,7 +1892,7 @@ struct HomeTimelineRow: View {
                     .accessibilityLabel(
                         isBatchSelecting
                             ? (isBatchSelected ? "取消选择\(entry.title)" : "选择\(entry.title)")
-                            : (isDetailPresented ? "编辑任务标题" : "展开任务")
+                            : (isDetailPresented ? "编辑任务标题" : (onEditTask == nil ? "展开任务" : "收起任务"))
                     )
                 }
             }
@@ -2098,15 +1911,15 @@ struct HomeTimelineRow: View {
                         visible: { sourceTitleVisual(lineLimit: nil) }
                     )
                 } else {
-                    sourceTitleVisual(lineLimit: 2)
+                    sourceTitleVisual(lineLimit: onEditTask == nil ? 2 : nil)
                 }
             }
             .alignmentGuide(.taskTitleCenter) { dimensions in
                 dimensions[VerticalAlignment.center]
             }
 
-            if hasCompactContent {
-                if isDetailPresented {
+            if isDetailPresented {
+                if showsSubtitle || displayPropertyText != nil {
                     TaskMorphMeasuredRegion(
                         progress: motion.compactHeightProgress,
                         isInteractive: false
@@ -2114,23 +1927,27 @@ struct HomeTimelineRow: View {
                         compactContent
                             .opacity(motion.collapsedOpacity)
                     }
-                } else {
-                    compactContent
+                }
+            } else {
+                // Keep the same note in the title stack in both directions.
+                let display = rowDisplayText
+                if let note = display.note {
+                    subtitleText(note)
+                }
+                if let summary = display.summary {
+                    propertySubtitleText(summary)
+                        .transition(reduceMotion ? .identity : .todoSummary)
                 }
             }
-
         }
         .frame(maxWidth: isDetailPresented ? .infinity : nil, alignment: .leading)
         .opacity(backgroundTextOpacity)
+        // The edit capsule and external links open the full editor from this label.
         .taskDetailMatchedTransitionSource(
             .todo(entry.itemID),
             in: taskDetailTransition,
             isEnabled: isDetailPresented == false
         )
-    }
-
-    private var hasCompactContent: Bool {
-        showsSubtitle || displayPropertyText != nil
     }
 
     private var compactContent: some View {
@@ -2172,7 +1989,7 @@ struct HomeTimelineRow: View {
                 element: .title,
                 content: sharedIdentityContent,
                 titleLineLimit: lineLimit,
-                usesTaskFocusText: isDetailPresented,
+                usesTaskFocusText: isDetailPresented || onEditTask != nil,
                 fillsAvailableWidth: isDetailPresented
             )
 
@@ -2251,7 +2068,7 @@ struct HomeTimelineRow: View {
         Text(text)
             .font(AppTheme.typography.hierarchy(.supporting, weight: .medium))
             .foregroundStyle(subtitleColor)
-            .lineLimit(isDetailPresented ? nil : 2)
+            .lineLimit(isDetailPresented || onEditTask != nil ? nil : 2)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: isDetailPresented ? .infinity : nil, alignment: .leading)
     }
@@ -2401,11 +2218,7 @@ struct HomeTimelineRow: View {
                 .scaleEffect(badgeFillScale)
                 .opacity(shouldPlayCompletionAnimation ? badgeFillOpacity : (entry.isCompleted ? 0 : badgeFillOpacity))
 
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(
-                    ringColor,
-                    lineWidth: shouldPlayCompletionAnimation ? 1.4 : 1.2
-                )
+            TaskCompletionOutline(color: ringColor, emphasized: shouldPlayCompletionAnimation)
                 .opacity(outlineOpacity)
 
             if entry.isCompleted || isCompletionCheckmarkPresented || isAnimatingReopening {
@@ -2424,7 +2237,7 @@ struct HomeTimelineRow: View {
 
     private var ringColor: Color {
         if isAnimatingReopening {
-            return AppTheme.colors.body.opacity(0.30)
+            return TaskCompletionOutline.normalColor
         }
 
         if entry.isCompleted {
@@ -2435,7 +2248,7 @@ struct HomeTimelineRow: View {
             return AppTheme.colors.body.opacity(0.32)
         }
 
-        return AppTheme.colors.body.opacity(isDetailPresented ? 0.38 : 0.30)
+        return isDetailPresented ? AppTheme.colors.body.opacity(0.38) : TaskCompletionOutline.normalColor
     }
 
     private var outlineOpacity: Double {
@@ -2455,213 +2268,28 @@ private struct TimelineSwipeActionsModifier: ViewModifier {
     let onSnooze: () -> Void
     let onDelete: () -> Void
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if isEnabled {
-            content
-                .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                    Button {
-                        onSnooze()
+        content.swipeActions(edge: .leading, allowsFullSwipe: false) {
+            if isEnabled {
+                Button {
+                    onSnooze()
+                } label: {
+                    Label(snoozeTitle, systemImage: "calendar.badge.clock")
+                }
+                .accessibilityLabel(snoozeAccessibilityTitle)
+                .tint(AppTheme.colors.sky)
+
+                if canDelete {
+                    Button(role: .destructive) {
+                        onDelete()
                     } label: {
-                        Label(snoozeTitle, systemImage: "calendar.badge.clock")
+                        Label("删除", systemImage: "trash")
                     }
-                    .accessibilityLabel(snoozeAccessibilityTitle)
-                    .tint(AppTheme.colors.sky)
-
-                    if canDelete {
-                        Button(role: .destructive) {
-                            onDelete()
-                        } label: {
-                            Label("删除", systemImage: "trash")
-                        }
-                        .tint(AppTheme.colors.danger)
-                    }
-                }
-        } else {
-            content
-        }
-    }
-}
-
-private struct WeeklyCompletedSheet: View {
-    let items: [Item]
-    let count: Int
-    let isLoading: Bool
-    let didFailLoading: Bool
-    let weekdayLabel: (Date) -> String
-    let onOpenFullHistory: () -> Void
-    let onRefresh: () async -> Void
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if items.isEmpty {
-                    emptyRow
-                } else {
-                    ForEach(sections) { section in
-                        Text(section.title)
-                            .font(AppTheme.typography.textStyle(.headline, weight: .semibold))
-                            .foregroundStyle(AppTheme.colors.body.opacity(0.62))
-                            .listRowInsets(
-                                EdgeInsets(
-                                    top: AppTheme.spacing.md,
-                                    leading: AppTheme.spacing.xl,
-                                    bottom: AppTheme.spacing.xs,
-                                    trailing: AppTheme.spacing.xl
-                                )
-                            )
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-
-                        ForEach(section.items) { item in
-                            CompletedTaskRow(
-                                item: item,
-                                subtitle: subtitle(for: item),
-                                trailingText: item.completedAt.map(weekdayLabel) ?? "",
-                                showsArchivedDate: false,
-                                archivedDateText: ""
-                            )
-                            .listRowInsets(
-                                EdgeInsets(
-                                    top: AppTheme.spacing.sm,
-                                    leading: AppTheme.spacing.xl,
-                                    bottom: AppTheme.spacing.md,
-                                    trailing: AppTheme.spacing.xl
-                                )
-                            )
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                        }
-                    }
-                }
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .refreshable {
-                await onRefresh()
-            }
-            .applySoftScrollEdgeTransition()
-            .navigationTitle("本周已完成")
-            .navigationSubtitle("不含今天，共 \(count) 项")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if #available(iOS 26.0, *) {
-                    weeklyCompletedToolbar
-                        .sharedBackgroundVisibility(.hidden)
-                } else {
-                    weeklyCompletedToolbar
+                    .tint(AppTheme.colors.danger)
                 }
             }
         }
-        .background(AppTheme.colors.background.ignoresSafeArea())
     }
-
-    @ToolbarContentBuilder
-    private var weeklyCompletedToolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                HomeInteractionFeedback.selection()
-                onOpenFullHistory()
-            } label: {
-                Text("查看全部")
-            }
-            .font(.body)
-            .foregroundStyle(AppTheme.colors.sky)
-            .frame(minHeight: 44)
-        }
-    }
-
-    private var emptyRow: some View {
-        VStack(spacing: AppTheme.spacing.sm) {
-            if isLoading {
-                ProgressView()
-            } else {
-                Image(systemName: emptySystemImage)
-                    .font(AppTheme.typography.sized(24, weight: .semibold))
-                    .foregroundStyle(AppTheme.colors.body.opacity(0.36))
-            }
-
-            Text(emptyMessage)
-                .font(AppTheme.typography.textStyle(.subheadline, weight: .medium))
-                .foregroundStyle(AppTheme.colors.body.opacity(0.56))
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, AppTheme.spacing.xl)
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-    }
-
-    private var emptySystemImage: String {
-        didFailLoading && count > 0 ? "exclamationmark.circle" : "checkmark.circle"
-    }
-
-    private var emptyMessage: String {
-        if isLoading {
-            return "正在加载"
-        }
-        if didFailLoading && count > 0 {
-            return "历史列表暂时无法加载，下拉刷新重试"
-        }
-        return "本周还没有历史完成任务"
-    }
-
-    private var sections: [WeeklyCompletedSection] {
-        let grouped = Dictionary(grouping: items) { item in
-            weekdaySortKey(for: item.completedAt ?? .distantPast)
-        }
-        return grouped.keys.sorted(by: >).compactMap { key in
-            guard let items = grouped[key] else { return nil }
-            let sorted = items.sorted {
-                ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast)
-            }
-            return WeeklyCompletedSection(
-                id: key,
-                title: weekdayTitle(forSortKey: key),
-                items: sorted
-            )
-        }
-    }
-
-    private func subtitle(for item: Item) -> String {
-        if item.subtasks.isEmpty == false {
-            return "\(item.subtasks.filter(\.isCompleted).count)/\(item.subtasks.count) 子任务"
-        }
-        if let notes = item.notes, notes.isEmpty == false {
-            return notes
-        }
-        return "已完成"
-    }
-
-    private func weekdaySortKey(for date: Date) -> String {
-        let weekday = Calendar.current.component(.weekday, from: date)
-        let order: Int
-        switch weekday {
-        case 6: order = 5
-        case 5: order = 4
-        case 4: order = 3
-        case 3: order = 2
-        case 2: order = 1
-        default: order = 0
-        }
-        return order.formatted(.number.precision(.integerLength(2)))
-    }
-
-    private func weekdayTitle(forSortKey key: String) -> String {
-        switch Int(key) ?? 0 {
-        case 5: return "周五"
-        case 4: return "周四"
-        case 3: return "周三"
-        case 2: return "周二"
-        case 1: return "周一"
-        default: return "其他"
-        }
-    }
-}
-
-private struct WeeklyCompletedSection: Identifiable {
-    let id: String
-    let title: String
-    let items: [Item]
 }
 
 private struct HomeOverdueSummarySheet: View {
@@ -3059,62 +2687,10 @@ private struct VerticalMotionModifier: ViewModifier {
     }
 }
 
-private struct CompletedSectionVisibility {
-    let isVisible: Bool
-    let count: Int
-
-    func rowVisibility(for index: Int) -> CompletedRowVisibility {
-        CompletedRowVisibility(
-            isVisible: isVisible,
-            index: index,
-            count: count
-        )
-    }
-}
-
-private struct CompletedSectionMotionModifier: ViewModifier {
-    let isVisible: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .offset(y: isVisible ? 0 : 102)
-            .scaleEffect(x: isVisible ? 1 : 1.016, y: isVisible ? 1 : 0.958, anchor: .center)
-            .opacity(isVisible ? 1 : 0)
-    }
-}
-
 private struct HomeOverdueSummaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.64 : 1)
-    }
-}
-
-private struct CompletedRowVisibility {
-    let isVisible: Bool
-    let index: Int
-    let count: Int
-}
-
-private struct CompletedRowCascadeModifier: ViewModifier {
-    let visibility: CompletedRowVisibility
-
-    private var animation: Animation {
-        let delayIndex = visibility.isVisible ? visibility.index : max(visibility.count - visibility.index - 1, 0)
-        return .smooth(duration: visibility.isVisible ? 0.24 : 0.18, extraBounce: 0)
-            .delay(Double(delayIndex) * 0.018)
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .offset(y: visibility.isVisible ? 0 : 12)
-            .scaleEffect(
-                x: 1,
-                y: visibility.isVisible ? 1 : 0.982,
-                anchor: .center
-            )
-            .opacity(visibility.isVisible ? 1 : 0)
-            .animation(animation, value: visibility.isVisible)
     }
 }
 
@@ -3127,18 +2703,6 @@ private extension View {
         if let transition {
             self.transition(.asymmetric(insertion: transition, removal: removal))
         } else {
-            self
-        }
-    }
-
-    @ViewBuilder
-    func applyCompletedSectionVisibility(_ visibility: CompletedRowVisibility?) -> some View {
-        switch visibility {
-        case let visibility?:
-            self
-                .modifier(CompletedRowCascadeModifier(visibility: visibility))
-                .allowsHitTesting(visibility.isVisible)
-        case nil:
             self
         }
     }

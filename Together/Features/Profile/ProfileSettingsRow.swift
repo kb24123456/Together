@@ -1,6 +1,6 @@
 import SwiftUI
 
-private enum ProfileFlatRowMetrics {
+enum ProfileFlatRowMetrics {
     static let iconSide: CGFloat = 24
     static let iconTitleInset = iconSide + AppTheme.hierarchy.spacing.component
 }
@@ -9,18 +9,20 @@ struct ProfileFlatSection<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
 
-    init(title: String, @ViewBuilder content: () -> Content) {
+    init(title: String = "", @ViewBuilder content: () -> Content) {
         self.title = title
         self.content = content()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.hierarchy.spacing.related) {
-            Text(title)
-                .font(AppTheme.typography.hierarchy(.supporting, weight: .semibold))
-                .foregroundStyle(AppTheme.colors.body)
-                .padding(.leading, AppTheme.hierarchy.spacing.component)
-                .accessibilityAddTraits(.isHeader)
+            if !title.isEmpty {
+                Text(title)
+                    .font(AppTheme.typography.hierarchy(.supporting, weight: .semibold))
+                    .foregroundStyle(AppTheme.colors.profileAccent)
+                    .padding(.leading, AppTheme.hierarchy.spacing.component)
+                    .accessibilityAddTraits(.isHeader)
+            }
 
             VStack(spacing: 0) {
                 content
@@ -205,15 +207,18 @@ struct ProfileFlatToggleRow<Accessory: View>: View {
                 }
             }
         }
+        .padding(.vertical, AppTheme.hierarchy.spacing.related)
         .frame(maxWidth: .infinity, minHeight: 52)
     }
 
     private var rowLabel: some View {
         ProfileFlatRowLabel(title: title, subtitle: subtitle)
+            .accessibilityHidden(true)
     }
 
     private var tintedAccessory: some View {
         accessory
+            .accessibilityLabel(subtitle.map { "\(title)，\($0)" } ?? title)
             .tint(AppTheme.colors.sky)
     }
 }
@@ -222,6 +227,7 @@ struct ProfileFlatOptionRow<MenuContent: View>: View {
     let title: String
     let value: String
     let icon: ProfileIcon
+    let menuAnchor: ProfileMenuAnchor?
     @ViewBuilder let menuContent: MenuContent
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -230,11 +236,13 @@ struct ProfileFlatOptionRow<MenuContent: View>: View {
         title: String,
         value: String,
         icon: ProfileIcon,
+        menuAnchor: ProfileMenuAnchor? = nil,
         @ViewBuilder menuContent: () -> MenuContent
     ) {
         self.title = title
         self.value = value
         self.icon = icon
+        self.menuAnchor = menuAnchor
         self.menuContent = menuContent()
     }
 
@@ -290,6 +298,7 @@ struct ProfileFlatOptionRow<MenuContent: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .background { menuAnchor }
         .accessibilityLabel("\(title)，\(value)")
         .accessibilityHint("轻点选择")
     }
@@ -331,11 +340,15 @@ struct ProfileInlineNotice: View {
     }
 
     private var actionButton: some View {
-        Button(actionTitle, action: action)
-            .font(AppTheme.typography.hierarchy(.supporting, weight: .semibold))
-            .foregroundStyle(AppTheme.colors.sky)
-            .frame(minHeight: 44)
-            .buttonStyle(.plain)
+        Button(action: action) {
+            Text(actionTitle)
+                .font(AppTheme.typography.hierarchy(.supporting, weight: .semibold))
+                .foregroundStyle(AppTheme.colors.title)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 

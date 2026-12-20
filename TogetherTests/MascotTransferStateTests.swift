@@ -1,10 +1,48 @@
 import Foundation
 import CoreGraphics
+import SwiftUI
 import Testing
 @testable import Together
 
 @MainActor
 struct MascotTransferStateTests {
+    @Test func launchEyesLookTowardTheDestinationAndMatchTheLandingPath() {
+        func commands(_ path: CGPath) -> [CGPathElementType] {
+            var commands = [CGPathElementType]()
+            path.applyWithBlock { commands.append($0.pointee.type) }
+            return commands
+        }
+        let initial = TaskFollowMascotEyes().path(in: CGRect(x: 0, y: 0, width: 40, height: 40)).cgPath
+        let landing = MascotLaunchGaze.forwardEyes()
+        #expect(initial.boundingBoxOfPath.midX > landing.boundingBoxOfPath.midX + 3)
+        #expect(initial.boundingBoxOfPath.midY < landing.boundingBoxOfPath.midY - 1)
+        #expect(commands(initial) == commands(landing))
+        #expect(commands(landing).filter { $0 == .addCurveToPoint }.count == 12)
+    }
+
+    @Test func launchHandsOffOnceAndCannotInterruptAnEditor() {
+        var state = MascotTransferState()
+        state.settle(at: .launch)
+        let launch = state.begin(from: .launch, to: .home)
+        #expect(state.begin(from: .launch, to: .home).id == launch.id)
+        let editor = MascotSurface.editor(UUID())
+        let opening = state.begin(from: .home, to: editor)
+        #expect(state.complete(id: launch.id, cancelled: false) == nil)
+        #expect(state.complete(id: opening.id, cancelled: false) == editor)
+        #expect(state.settledSurface == editor)
+    }
+
+    @Test func launchAndToolbarAlignTheBodyInsteadOfTheTransparentCanvas() {
+        for (center, diameter) in [(CGPoint(x: 201, y: 418), CGFloat(80)),
+                                   (CGPoint(x: 364, y: 83), 40), (CGPoint(x: 156, y: 72), 30)] {
+            let canvas = MascotTransferGeometry.canvas(centeredAt: center, diameter: diameter)
+            let body = MascotNoticeGeometry.body(in: canvas)
+            #expect(abs(body.midX - center.x) < 0.001)
+            #expect(abs(body.midY - center.y) < 0.001)
+            #expect(abs(body.width - diameter) < 0.001)
+        }
+    }
+
     @Test func openingAndReturningSettleAtTheirDestinations() {
         var state = MascotTransferState()
         let editor = MascotSurface.editor(UUID())
@@ -124,6 +162,38 @@ import UIKit
 
 @MainActor
 struct MascotNativeTransferTests {
+    @Test(arguments: [false, true])
+    func launchKeepsOneArtworkThroughRemovalAndMotionSuppression(animated: Bool) {
+        let fixture = TransferWindowFixture()
+        defer { fixture.removeFromWindow() }
+        let visual = fixture.visual
+        let artwork = visual.artwork
+        let launch = MascotAnchorView(surface: .launch)
+        launch.frame = MascotTransferGeometry.canvas(centeredAt: CGPoint(x: 195, y: 402), diameter: 80)
+        fixture.window.addSubview(launch)
+        visual.register(launch)
+        visual.update(rive: nil, animatedArtwork: false, staticAsset: "MascotIdle",
+                      playbackAllowed: false, motionAllowed: animated, visible: true)
+        visual.anchorChanged(fixture.home)
+        #expect(artwork.superview === launch)
+        #expect(artwork.subviews.filter { $0 is MascotLaunchFace }.count == 1)
+        #expect(artwork.imageView.isHidden && artwork.riveView.isHidden)
+        expectSameFrame(artwork.convert(artwork.bounds, to: fixture.window), launch.frame)
+        visual.departLaunch()
+        if animated && UIView.areAnimationsEnabled {
+            #expect(artwork.superview !== launch)
+            #expect(artwork.window === fixture.window)
+        }
+        visual.unregister(launch)
+        launch.removeFromSuperview()
+        visual.update(rive: nil, animatedArtwork: false, staticAsset: "MascotIdle",
+                      playbackAllowed: false, motionAllowed: false, visible: true)
+        #expect(visual.artwork === artwork && artwork.superview === fixture.home)
+        #expect(!artwork.imageView.isHidden && artwork.riveView.isHidden)
+        #expect(artworkCount(in: fixture.window) == 1)
+        expectSameFrame(artwork.convert(artwork.bounds, to: fixture.window), fixture.home.frame)
+    }
+
     @Test func galleryKeepsOneArtworkWhenBothToolbarSlotsDisappearOrReturn() {
         let fixture = TransferWindowFixture()
         defer { fixture.removeFromWindow() }

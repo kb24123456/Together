@@ -1,73 +1,96 @@
 import SwiftUI
 
-struct AppLaunchView: View {
-    @State private var meshOpacity: Double = 0
-    @State private var meshBreathe = false
+/// Keep the launch anchor mounted while the real navigation bar lays out beneath it.
+struct AppLaunchPresentation: ViewModifier {
+    let session: MascotPlaybackSession
+    let phase: AppBootstrapper.Phase
+    let isCovered: Bool
 
-    var body: some View {
-        ZStack {
-            AppTheme.colors.background
-                .ignoresSafeArea()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var startedAt = ContinuousClock.now
+    @State private var finished = false
+    @State private var departing = false
 
-            atmosphericMesh
-                .opacity(meshOpacity * (meshBreathe ? 0.82 : 1.0))
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-
-            BrandLogoStatic()
-        }
-        .task {
-            StartupTrace.mark("AppLaunchView.visible")
-            await runIntroAnimation()
-        }
+    private var isBootstrapping: Bool {
+        phase == .idle || phase == .bootstrapping
     }
 
-    /// 静态多色 MeshGradient + 中等模糊。色彩融合成 atmospheric 弥散感（无独立色块）。
-    /// 灵动感来自 opacity 缓慢呼吸（仅 transition 帧重渲，无 60Hz 持续重绘）。
-    private var atmosphericMesh: some View {
-        MeshGradient(
-            width: 3,
-            height: 3,
-            points: [
-                .init(0, 0),    .init(0.5, 0),    .init(1, 0),
-                .init(0, 0.5),  .init(0.5, 0.5),  .init(1, 0.5),
-                .init(0, 1),    .init(0.5, 1),    .init(1, 1)
-            ],
-            colors: meshColors
-        )
-        .blur(radius: 25)
+    private var canRevealHome: Bool { phase == .ready && scenePhase == .active }
+
+    private var showsLaunch: Bool {
+        !finished && !isCovered && (isBootstrapping || phase == .ready && !session.isEditing)
     }
 
-    private var meshColors: [Color] {
-        let bg = AppTheme.colors.background
-        let coral = AppTheme.colors.coral.opacity(0.30)
-        let sky = AppTheme.colors.sky.opacity(0.30)
-        let gold = AppTheme.colors.sun.opacity(0.18)
-        let violet = AppTheme.colors.violet.opacity(0.15)
-
-        return [
-            bg,    coral, bg,
-            sky,   gold,  coral,
-            bg,    violet, bg
-        ]
+    func body(content: Content) -> some View {
+        content
+            .allowsHitTesting(!showsLaunch)
+            .accessibilityHidden(showsLaunch)
+            .overlay {
+                if showsLaunch {
+                    AppLaunchView(session: session, departing: departing)
+                        .transition(.opacity)
+                        .onAppear {
+                            StartupTrace.mark("AppLaunchView.visible")
+                            if isBootstrapping {
+                                session.updateHomeContext(MascotContext(isVisible: true))
+                            }
+                        }
+                        .task(id: canRevealHome) {
+                            guard canRevealHome else { return }
+                            await revealHome()
+                        }
+                }
+            }
+            .modifier(MascotPlaybackEnvironment(session: session))
+            .environment(\.isMascotSurfaceUncovered, !isCovered && (showsLaunch || phase == .ready))
+            .onChange(of: showsLaunch) { _, showing in
+                if !showing { finished = true }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { finished = true }
+            }
     }
 
-    private func runIntroAnimation() async {
-        // 1) Mesh atmosphere fade in
-        withAnimation(.easeOut(duration: 0.8)) {
-            meshOpacity = 1
-        }
-
-        // 2) Mesh opacity 缓慢呼吸（4s 一轮）— 灵动感不靠 60Hz 重渲
-        try? await Task.sleep(for: .milliseconds(800))
-        withAnimation(
-            .easeInOut(duration: 4.0).repeatForever(autoreverses: true)
-        ) {
-            meshBreathe = true
-        }
+    private func revealHome() async {
+        // Only the cover waits. Home queries and routing can proceed immediately.
+        do {
+            try await Task.sleep(until: startedAt + .milliseconds(720), clock: .continuous)
+            guard session.animationAllowed else {
+                finished = true
+                return
+            }
+            withAnimation(.easeOut(duration: 0.14)) { departing = true }
+            try await Task.sleep(for: .milliseconds(65))
+        } catch { return }
+        guard !Task.isCancelled else { return }
+        session.departLaunch()
+        withAnimation(.easeInOut(duration: 0.28)) { finished = true }
     }
 }
 
-#Preview {
-    AppLaunchView()
+private struct AppLaunchView: View {
+    let session: MascotPlaybackSession
+    let departing: Bool
+    private let diameter: CGFloat = 80
+
+    var body: some View {
+        ZStack {
+            GradientGridBackground()
+            VStack(spacing: 20) {
+                // Center the visible sphere and the type as a single composition.
+                BrandMascotView(session: session, surface: .launch, diameter: diameter)
+                    .frame(width: diameter, height: diameter)
+
+                Text("十有八九，常想一二")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(AppTheme.colors.body)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
+                    .opacity(departing ? 0 : 1)
+            }
+            .padding(.horizontal, 32)
+        }
+        .ignoresSafeArea()
+    }
 }

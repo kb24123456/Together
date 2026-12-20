@@ -56,7 +56,7 @@ enum CompletedHistoryFilter: Identifiable, Hashable {
     func bounds(for referenceDate: Date, calendar: Calendar) -> CompletedTaskRangeBounds {
         switch self {
         case .week:
-            return CompletedTaskRange.workweek.bounds(for: referenceDate, calendar: calendar)
+            return CompletedTaskRange.week.bounds(for: referenceDate, calendar: calendar)
         case .month:
             return CompletedTaskRange.month.bounds(for: referenceDate, calendar: calendar)
         case .all:
@@ -164,13 +164,13 @@ final class CompletedHistoryViewModel {
 
     var sections: [CompletedHistorySection] {
         let grouped = Dictionary(grouping: items) { item in
-            sectionKey(for: item.historySortDate)
+            sectionKey(for: sectionDate(for: item))
         }
 
         return grouped.keys.sorted(by: >).compactMap { key in
             guard let sectionItems = grouped[key] else { return nil }
             let sortedItems = sectionItems.sorted {
-                $0.historySortDate > $1.historySortDate
+                sectionDate(for: $0) > sectionDate(for: $1)
             }
 
             return CompletedHistorySection(
@@ -443,6 +443,15 @@ final class CompletedHistoryViewModel {
         return "\(year)-\(month)-\(day)"
     }
 
+    private func sectionDate(for item: Item) -> Date {
+        switch selectedFilter {
+        case .week, .specificDay:
+            return item.completedAt ?? item.historySortDate
+        default:
+            return item.historySortDate
+        }
+    }
+
     private func sectionKey(for date: Date) -> String {
         switch selectedFilter {
         case .week:
@@ -467,27 +476,13 @@ final class CompletedHistoryViewModel {
 
     private func weekdaySortKey(for date: Date) -> String {
         let weekday = calendar.component(.weekday, from: date)
-        let order: Int
-        switch weekday {
-        case 6: order = 5
-        case 5: order = 4
-        case 4: order = 3
-        case 3: order = 2
-        case 2: order = 1
-        default: order = 0
-        }
-        return order.formatted(.number.precision(.integerLength(2)))
+        return String((weekday - calendar.firstWeekday + 7) % 7)
     }
 
     private func weekdayTitle(forSortKey key: String) -> String {
-        switch Int(key) ?? 0 {
-        case 5: return "周五"
-        case 4: return "周四"
-        case 3: return "周三"
-        case 2: return "周二"
-        case 1: return "周一"
-        default: return "其他"
-        }
+        guard let offset = Int(key) else { return "" }
+        let titles = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+        return titles[(calendar.firstWeekday - 1 + offset) % 7]
     }
 
     private func dayTitle(for key: String) -> String {

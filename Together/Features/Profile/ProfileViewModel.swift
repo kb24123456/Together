@@ -13,6 +13,7 @@ final class ProfileViewModel {
     private let projectRepository: ProjectRepositoryProtocol
     private let periodicTaskRepository: PeriodicTaskRepositoryProtocol
     private let reminderScheduler: ReminderSchedulerProtocol
+    private let taskDataExporter: TaskDataExporter?
     private let personalDataDeletionService: PersonalDataDeletionService
     private let biometricAuthService: BiometricAuthServiceProtocol
 
@@ -25,10 +26,11 @@ final class ProfileViewModel {
     var isCheckingICloudStatus = false
     var isAccountDeletionInProgress: Bool = false
     var deletionErrorMessage: String?
-    var weeklyExecutionReviewCompletionCount: Int?
-    var onProfileSaved: ((_ user: User) -> Void)?
     var onPersonalDataDeleted: ((_ user: User, _ space: Space) -> Void)?
     private var reminderDeliveryUpdateRevision = 0
+    private(set) var testReminderDate: Date?
+    private(set) var isTestingReminder = false
+    private(set) var reminderTestMessage: String?
 
     init(
         sessionStore: SessionStore,
@@ -41,6 +43,7 @@ final class ProfileViewModel {
         periodicTaskRepository: PeriodicTaskRepositoryProtocol,
         reminderScheduler: ReminderSchedulerProtocol,
         personalDataDeletionService: PersonalDataDeletionService,
+        taskDataExporter: TaskDataExporter?,
         biometricAuthService: BiometricAuthServiceProtocol = BiometricAuthService()
     ) {
         self.sessionStore = sessionStore
@@ -52,6 +55,7 @@ final class ProfileViewModel {
         self.projectRepository = projectRepository
         self.periodicTaskRepository = periodicTaskRepository
         self.reminderScheduler = reminderScheduler
+        self.taskDataExporter = taskDataExporter
         self.personalDataDeletionService = personalDataDeletionService
         self.biometricAuthService = biometricAuthService
     }
@@ -59,17 +63,6 @@ final class ProfileViewModel {
     var currentUser: User? { sessionStore.currentUser }
     var currentUserRevision: UUID { sessionStore.userProfileRevision }
     var currentSpace: Space? { sessionStore.currentSpace }
-
-    var profileCardPrimaryName: String { currentUserDisplayName }
-    func makeEditProfileViewModel(user: User?) -> EditProfileViewModel {
-        let vm = EditProfileViewModel(
-            sessionStore: sessionStore,
-            userProfileRepository: userProfileRepository,
-            user: user
-        )
-        vm.onProfileSaved = onProfileSaved
-        return vm
-    }
 
     var taskReminderEnabled: Bool {
         sessionStore.currentUser?.preferences.taskReminderEnabled ?? true
@@ -107,8 +100,8 @@ final class ProfileViewModel {
         if isCheckingICloudStatus { return "检查中…" }
 
         switch iCloudStatus {
-        case .available: return "iCloud 已登录"
-        case .noAccount: return "未登录 iCloud"
+        case .available: return "已登录"
+        case .noAccount: return "未登录"
         case .restricted: return "受限"
         case .couldNotDetermine: return "无法确认"
         case .temporarilyUnavailable: return "暂时不可用"
@@ -142,7 +135,6 @@ final class ProfileViewModel {
 
     func load() async {
         loadState = .loading
-        weeklyExecutionReviewCompletionCount = nil
         isCheckingICloudStatus = true
         async let notifStatus = notificationService.authorizationStatus()
         async let alarmStatus = reminderScheduler.alarmAuthorizationStatus()
@@ -151,17 +143,9 @@ final class ProfileViewModel {
         notificationAuthorization = await notifStatus
         alarmAuthorization = await alarmStatus
         reminderDelivery = await deliveryPreference
+        loadState = .loaded
         iCloudStatus = await cloudStatus
         isCheckingICloudStatus = false
-        if let spaceID = sessionStore.currentSpace?.id,
-           let review = try? await itemRepository.fetchExecutionReview(
-               spaceID: spaceID,
-               range: .week,
-               referenceDate: .now
-           ) {
-            weeklyExecutionReviewCompletionCount = review.completionCount
-        }
-        loadState = .loaded
     }
 
     func executionReview(
@@ -186,8 +170,22 @@ final class ProfileViewModel {
         iCloudStatus = await ICloudStatusService.checkStatus()
     }
 
-    func refreshNotificationAuthorization() async {
+    func refreshReminderAuthorization() async {
         notificationAuthorization = await notificationService.authorizationStatus()
+        alarmAuthorization = await reminderScheduler.alarmAuthorizationStatus()
+    }
+
+    var exportSpaceID: UUID? {
+        guard !sessionStore.isAppLocked, currentUser != nil, !isAccountDeletionInProgress else { return nil }
+        return currentSpace?.id
+    }
+
+    func exportTaskData() async throws -> Data {
+        guard let taskDataExporter, let spaceID = exportSpaceID else { throw RepositoryError.notFound }
+        let data = try await taskDataExporter.json(spaceID: spaceID)
+        try Task.checkCancellation()
+        guard spaceID == exportSpaceID else { throw CancellationError() }
+        return data
     }
 
     @discardableResult
@@ -210,6 +208,56 @@ final class ProfileViewModel {
     func requestNotifications() async {
         notificationAuthorization = (try? await notificationService.requestAuthorization()) ?? .denied
         await resyncReminderNotifications()
+    }
+
+    func testReminder(_ request: ReminderTestRequest) async {
+        guard !isTestingReminder, taskReminderEnabled, request.delivery == reminderDelivery else { return }
+        isTestingReminder = true
+        defer { isTestingReminder = false }
+        reminderTestMessage = nil
+        do {
+            await refreshReminderAuthorization()
+            try Task.checkCancellation()
+            switch request {
+            case .confirmedAlarm where alarmAuthorization == .notDetermined:
+                alarmAuthorization = try await reminderScheduler.requestAlarmAuthorization()
+            case .notification where notificationAuthorization == .notDetermined:
+                notificationAuthorization = try await notificationService.requestAuthorization()
+            default: break
+            }
+            try Task.checkCancellation()
+            guard !sessionStore.isAppLocked, taskReminderEnabled, request.delivery == reminderDelivery else { return }
+            let date = try await reminderScheduler.scheduleTestReminder(request)
+            guard taskReminderEnabled, request.delivery == reminderDelivery else {
+                await reminderScheduler.cancelTestReminder()
+                return
+            }
+            testReminderDate = date
+        } catch is CancellationError {
+            return
+        } catch ReminderTestError.permissionRequired {
+            await refreshReminderAuthorization()
+            reminderTestMessage = "未获得所选方式的权限，未安排测试。"
+        } catch ReminderTestError.alreadyPending {
+            reminderTestMessage = "已有测试待发送。"
+        } catch {
+            reminderTestMessage = "无法安排测试，请检查权限后重试。"
+        }
+    }
+
+    func cancelReminderTest() async {
+        guard !isTestingReminder else { return }
+        isTestingReminder = true
+        defer { isTestingReminder = false }
+        await reminderScheduler.cancelTestReminder()
+        testReminderDate = nil
+        reminderTestMessage = nil
+    }
+
+    func finishReminderTestIfDue() {
+        guard let date = testReminderDate, date <= .now else { return }
+        testReminderDate = nil
+        reminderTestMessage = "测试时间已到，请确认是否收到了提醒。"
     }
 
     func updateCompletedTaskAutoArchiveEnabled(_ isEnabled: Bool) {
@@ -242,6 +290,9 @@ final class ProfileViewModel {
         user.preferences.taskReminderEnabled = isEnabled
         if isEnabled == false {
             user.preferences.dailySummaryEnabled = false
+            testReminderDate = nil
+            reminderTestMessage = nil
+            Task { await reminderScheduler.cancelTestReminder() }
         }
         applyUpdatedPreferences(user.preferences, to: user)
 
@@ -257,14 +308,15 @@ final class ProfileViewModel {
     func updateReminderDelivery(_ delivery: PeriodicReminderDelivery) {
         reminderDeliveryUpdateRevision &+= 1
         let revision = reminderDeliveryUpdateRevision
-        if delivery == .notification {
-            reminderDelivery = .notification
-        }
         Task {
             if delivery == .alarm {
                 guard await authorizeAppleAlarmIfNeeded() else { return }
             }
             guard revision == reminderDeliveryUpdateRevision else { return }
+            if reminderDelivery != delivery {
+                testReminderDate = nil
+                reminderTestMessage = nil
+            }
             reminderDelivery = delivery
             await reminderScheduler.updateReminderDeliveryPreference(delivery)
             await resyncReminderNotifications()
@@ -272,15 +324,7 @@ final class ProfileViewModel {
     }
 
     func requestAppleAlarmAuthorization() {
-        reminderDeliveryUpdateRevision &+= 1
-        let revision = reminderDeliveryUpdateRevision
-        Task {
-            guard await authorizeAppleAlarmIfNeeded() else { return }
-            guard revision == reminderDeliveryUpdateRevision else { return }
-            reminderDelivery = .alarm
-            await reminderScheduler.updateReminderDeliveryPreference(.alarm)
-            await resyncReminderNotifications()
-        }
+        updateReminderDelivery(.alarm)
     }
 
     func makeCompletedHistoryViewModel(
@@ -311,7 +355,7 @@ final class ProfileViewModel {
         #else
         switch status {
         case .available:
-            return "iCloud 已登录，Together 会使用你的私人 iCloud 数据库进行同步与恢复。"
+            return "已登录 iCloud。一二会通过你的私人 iCloud 数据库同步和恢复数据。此处仅检查账户是否可用。"
         case .noAccount:
             return "当前设备未登录 iCloud。登录 iCloud 后可在 Apple 设备间恢复任务数据。"
         case .restricted:
@@ -366,9 +410,4 @@ final class ProfileViewModel {
             )
         }
     }
-
-    private var currentUserDisplayName: String {
-        currentUser?.displayName ?? "未加载用户"
-    }
-
 }

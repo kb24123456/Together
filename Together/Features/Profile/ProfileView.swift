@@ -7,89 +7,12 @@ struct ProfileView: View {
     @Environment(\.openURL) private var openURL
     @Bindable var viewModel: ProfileViewModel
     @State private var isSyncSheetPresented = false
-    @Namespace private var profileTransition
 
     var body: some View {
-        @Bindable var appearanceManager = appContext.appearanceManager
         @Bindable var ambientBackgroundSettings = appContext.ambientBackgroundSettings
 
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.hierarchy.spacing.section) {
-                NavigationLink(value: ProfileRoute.editProfile) {
-                    ProfileCompactIdentityRow(
-                        name: appContext.sessionStore.currentUser?.displayName ?? viewModel.profileCardPrimaryName,
-                        avatar: ProfileCardAvatar(
-                            displayName: appContext.sessionStore.currentUser?.displayName ?? viewModel.profileCardPrimaryName,
-                            avatarAsset: appContext.sessionStore.currentUser?.avatarAsset ?? .system("person.crop.circle.fill"),
-                            overrideImage: nil
-                        )
-                    )
-                    .id(appContext.sessionStore.userProfileRevision)
-                    .matchedTransitionSource(id: ProfileTransitionSource.profileCard, in: profileTransition)
-                }
-                .buttonStyle(.plain)
-                .padding(.bottom, AppTheme.hierarchy.spacing.component)
-
-                ProfileFlatSection(title: "任务记录") {
-                    NavigationLink(value: ProfileRoute.executionReview) {
-                        ProfileFlatValueRow(
-                            title: "执行回顾",
-                            value: executionReviewSubtitle,
-                            icon: .review
-                        )
-                    }
-                    .buttonStyle(.plain)
-
-                    ProfileGroupedDivider()
-
-                    NavigationLink(value: ProfileRoute.completedHistory) {
-                        ProfileFlatValueRow(
-                            title: "已完成",
-                            value: "全部记录",
-                            icon: .completed
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                ProfileFlatSection(title: "整理") {
-                    ProfileFlatToggleRow(
-                        title: "已完成自动归档",
-                        subtitle: "归档后仍可在“已完成”中查看",
-                        icon: .archive
-                    ) {
-                        Toggle("已完成自动归档", isOn: Binding(
-                            get: { viewModel.completedTaskAutoArchiveEnabled },
-                            set: { viewModel.updateCompletedTaskAutoArchiveEnabled($0) }
-                        ))
-                        .labelsHidden()
-                    }
-
-                    if viewModel.completedTaskAutoArchiveEnabled {
-                        ProfileGroupedDivider()
-
-                        ProfileFlatOptionRow(
-                            title: "归档时间",
-                            value: "\(viewModel.completedTaskAutoArchiveDays) 天后",
-                            icon: .archiveTime
-                        ) {
-                            ForEach(viewModel.completedTaskAutoArchiveOptions, id: \.self) { days in
-                                Button {
-                                    HomeInteractionFeedback.selection()
-                                    viewModel.updateCompletedTaskAutoArchiveDays(days)
-                                } label: {
-                                    if viewModel.completedTaskAutoArchiveDays == days {
-                                        Label("\(days) 天后", systemImage: "checkmark")
-                                    } else {
-                                        Text("\(days) 天后")
-                                    }
-                                }
-                            }
-                        }
-                        .transition(conditionalSettingsTransition)
-                    }
-                }
-
                 ProfileFlatSection(title: "提醒") {
                     ProfileFlatToggleRow(
                         title: "任务提醒",
@@ -124,25 +47,37 @@ struct ProfileView: View {
                             }
 
                             if viewModel.reminderDelivery == .alarm,
-                               viewModel.alarmAuthorization == .notDetermined {
+                               viewModel.alarmAuthorization == .notDetermined,
+                               viewModel.loadState == .loaded {
                                 ProfileInlineNotice(
-                                    message: "允许 Apple 闹钟后，定时提醒可在静音或专注模式下响铃。",
+                                    message: "允许闹钟在静音或专注模式下响铃。",
                                     actionTitle: "允许",
                                     action: viewModel.requestAppleAlarmAuthorization
                                 )
                             } else if viewModel.reminderDelivery == .alarm,
                                       viewModel.alarmAuthorization == .denied {
                                 ProfileInlineNotice(
-                                    message: "Apple 闹钟权限已关闭，将自动改用普通通知。",
+                                    message: viewModel.notificationAuthorization == .denied
+                                        ? "闹钟和通知都已关闭，无法送达提醒。"
+                                        : "闹钟权限已关闭，改用普通通知。",
                                     actionTitle: "前往设置",
                                     action: openAlarmSettings
                                 )
+                            } else if viewModel.reminderDelivery == .alarm,
+                                      viewModel.alarmAuthorization == .unavailable {
+                                Text("此设备暂不支持闹钟，改用普通通知。")
+                                    .font(AppTheme.typography.hierarchy(.supporting, weight: .medium))
+                                    .foregroundStyle(AppTheme.colors.profileAccent)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.leading, ProfileFlatRowMetrics.iconTitleInset)
+                                    .padding(.bottom, AppTheme.hierarchy.spacing.related)
                             }
 
                             ProfileGroupedDivider()
 
                             ProfileFlatToggleRow(
                                 title: "每日摘要",
+                                subtitle: "早间提醒，晚间总结",
                                 icon: .digest
                             ) {
                                 Toggle("每日摘要", isOn: Binding(
@@ -150,34 +85,80 @@ struct ProfileView: View {
                                     set: { viewModel.updateDailySummaryEnabled($0) }
                                 ))
                                 .labelsHidden()
-                                .accessibilityHint("每天发送早间与晚间任务摘要")
+                                .accessibilityHint("早上提醒今天的任务，晚上汇总未完成的任务")
                             }
 
-                            if viewModel.notificationAuthorization == .denied {
+                            if viewModel.notificationAuthorization == .denied,
+                               viewModel.reminderDelivery != .alarm || viewModel.alarmAuthorization != .denied {
                                 ProfileInlineNotice(
-                                    message: "系统通知已关闭，部分任务提醒可能无法送达。",
+                                    message: "通知已关闭，普通通知和每日摘要无法送达。",
                                     actionTitle: "前往设置",
                                     action: openAppSettings
                                 )
                             }
+                            ProfileGroupedDivider()
+
+                            NavigationLink(value: ProfileRoute.reminderTest) {
+                                ProfileFlatDestinationRow(title: "提醒检测", icon: .test)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(viewModel.loadState != .loaded)
+                            .accessibilityIdentifier("together.settings.reminder-test")
                         }
                         .transition(conditionalSettingsTransition)
                     }
                 }
 
-                ProfileFlatSection(title: "显示") {
-                    ProfileFlatOptionRow(
-                        title: "外观",
-                        value: appearanceManager.mode.title,
-                        icon: .appearance
-                    ) {
-                        Picker("外观", selection: $appearanceManager.mode) {
-                            ForEach(AppearanceMode.allCases, id: \.self) { mode in
-                                Text(mode.title)
-                                    .tag(mode)
+                VStack(spacing: AppTheme.hierarchy.spacing.related) {
+                    ProfileFlatSection(title: "整理") {
+                        ProfileFlatToggleRow(
+                            title: "已完成自动归档",
+                            subtitle: "归档后仍可查看",
+                            icon: .archive
+                        ) {
+                            Toggle("已完成自动归档", isOn: Binding(
+                                get: { viewModel.completedTaskAutoArchiveEnabled },
+                                set: { viewModel.updateCompletedTaskAutoArchiveEnabled($0) }
+                            ))
+                            .labelsHidden()
+                        }
+
+                        if viewModel.completedTaskAutoArchiveEnabled {
+                            ProfileGroupedDivider()
+
+                            ProfileFlatOptionRow(
+                                title: "归档时间",
+                                value: "\(viewModel.completedTaskAutoArchiveDays) 天后",
+                                icon: .archiveTime
+                            ) {
+                                ForEach(viewModel.completedTaskAutoArchiveOptions, id: \.self) { days in
+                                    Button {
+                                        HomeInteractionFeedback.selection()
+                                        viewModel.updateCompletedTaskAutoArchiveDays(days)
+                                    } label: {
+                                        if viewModel.completedTaskAutoArchiveDays == days {
+                                            Label("\(days) 天后", systemImage: "checkmark")
+                                        } else {
+                                            Text("\(days) 天后")
+                                        }
+                                    }
+                                }
                             }
+                            .transition(conditionalSettingsTransition)
                         }
                     }
+
+                    ProfileFlatSection {
+                        NavigationLink(value: ProfileRoute.completedHistory) {
+                            ProfileFlatDestinationRow(title: "全部已完成", icon: .completed)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("together.settings.history")
+                    }
+                }
+
+                ProfileFlatSection(title: "显示") {
+                    ProfileAppearanceRow()
 
                     ProfileGroupedDivider()
 
@@ -222,18 +203,27 @@ struct ProfileView: View {
                     NavigationLink(value: ProfileRoute.dataManagement) {
                         ProfileFlatValueRow(
                             title: "数据管理",
-                            value: "",
+                            value: "导出与删除",
                             icon: .storage
                         )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("together.settings.data")
                 }
 
-                ProfileFlatSection(title: "关于") {
+                ProfileFlatSection {
+                    NavigationLink(value: ProfileRoute.quickActionsGuide) {
+                        ProfileFlatDestinationRow(title: "快捷操作指南", icon: .guide)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("together.settings.guide")
+
+                    ProfileGroupedDivider()
+
                     NavigationLink(value: ProfileRoute.about) {
                         ProfileFlatValueRow(
-                            title: "一二",
-                            value: "版本 \(viewModel.appVersionString)",
+                            title: "关于一二",
+                            value: viewModel.appVersionString,
                             icon: .about
                         )
                     }
@@ -242,31 +232,32 @@ struct ProfileView: View {
             }
             .padding(.horizontal, AppTheme.hierarchy.spacing.component)
             .padding(.top, AppTheme.hierarchy.spacing.component)
-            .padding(.bottom, AppTheme.hierarchy.spacing.page * 2)
+            .padding(.bottom, AppTheme.hierarchy.spacing.section)
         }
         .applySoftScrollEdgeTransition()
         .background(AppTheme.colors.profileBackground.ignoresSafeArea())
-        .navigationTitle("")
+        .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(role: .close, action: closeSettings)
+                    .accessibilityLabel("关闭设置")
+                    .accessibilityIdentifier("together.settings.close")
+            }
+        }
+        .accessibilityAction(.escape, closeSettings)
         .navigationDestination(for: ProfileRoute.self) { route in
             switch route {
-            case .editProfile:
-                EditProfileView(
-                    viewModel: viewModel.makeEditProfileViewModel(user: appContext.sessionStore.currentUser)
-                )
-                .navigationTransition(.zoom(sourceID: ProfileTransitionSource.profileCard, in: profileTransition))
             case .completedHistory:
                 CompletedHistoryView(viewModel: viewModel.makeCompletedHistoryViewModel(initialFilter: .all))
-            case .executionReview:
-                ExecutionReviewView(
-                    loadReview: viewModel.executionReview,
-                    loadTaskReview: viewModel.taskLifecycleReview
-                )
             case .dataManagement:
                 ProfileDataManagementView(viewModel: viewModel)
             case .accountDeletion:
                 ProfileAccountDeletionView(viewModel: viewModel)
+            case .reminderTest:
+                ReminderTestView(viewModel: viewModel)
+            case .quickActionsGuide:
+                QuickActionsGuideView()
             case .about:
                 ProfileAboutView(appVersion: viewModel.appVersionString)
             }
@@ -312,79 +303,17 @@ struct ProfileView: View {
         openURL(url)
     }
 
-    private var executionReviewSubtitle: String {
-        guard let count = viewModel.weeklyExecutionReviewCompletionCount else {
-            return "查看本周回顾"
-        }
-        return "本周完成 \(count) 项"
-    }
-}
-
-private enum ProfileTransitionSource {
-    static let profileCard = "profile-card"
-}
-
-private struct ProfileCompactIdentityRow: View {
-    let name: String
-    let avatar: ProfileCardAvatar
-
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    var body: some View {
-        VStack(spacing: AppTheme.hierarchy.spacing.component) {
-            ZStack(alignment: .bottomTrailing) {
-                UserAvatarView(
-                    avatarAsset: avatar.avatarAsset,
-                    displayName: avatar.displayName,
-                    size: 76,
-                    fillColor: AppTheme.colors.avatarWarm,
-                    symbolColor: AppTheme.colors.title.opacity(0.82),
-                    symbolFont: AppTheme.typography.sized(28, weight: .semibold),
-                    overrideImage: avatar.overrideImage
-                )
-
-                ProfileIcon.edit
-                    .scaleEffect(0.75)
-                    .foregroundStyle(AppTheme.colors.title)
-                    .frame(
-                        width: AppTheme.hierarchy.spacing.section,
-                        height: AppTheme.hierarchy.spacing.section
-                    )
-                    .background(
-                        Circle()
-                            .fill(AppTheme.colors.profileSurface)
-                            .overlay {
-                                Circle()
-                                    .stroke(AppTheme.colors.profileBackground, lineWidth: 2)
-                            }
-                    )
-                    .offset(
-                        x: AppTheme.hierarchy.spacing.inline,
-                        y: AppTheme.hierarchy.spacing.inline
-                    )
-                    .accessibilityHidden(true)
-            }
-
-            Text(name)
-                .font(AppTheme.typography.hierarchy(.title, weight: .semibold))
-                .foregroundStyle(AppTheme.colors.title)
-                .multilineTextAlignment(.center)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, AppTheme.hierarchy.spacing.component)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(name)
-        .accessibilityHint("编辑个人资料")
+    private func closeSettings() {
+        appContext.router.isProfilePresented = false
     }
 }
 
 #if DEBUG
 #Preview("Profile") {
+    let context = AppContext.makeBootstrappedContext()
     NavigationStack {
-        ProfileView(viewModel: AppContext.makeBootstrappedContext().profileViewModel)
+        ProfileView(viewModel: context.profileViewModel)
     }
+    .environment(context)
 }
 #endif

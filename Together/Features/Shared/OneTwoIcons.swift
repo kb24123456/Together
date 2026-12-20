@@ -22,9 +22,62 @@ private extension Path {
     }
 }
 
+enum HomeActionIcon: CaseIterable, View {
+    case settings, today, week, review, edit
+
+    var body: some View {
+        path.stroke(style: self == .settings
+            ? StrokeStyle(lineWidth: 2, lineCap: .round)
+            : iconStroke)
+            .frame(width: 24, height: 24)
+    }
+
+    var path: Path {
+        var p = Path()
+        switch self {
+        case .settings:
+            p.line((3, 8), (21, 8))
+            p.line((3, 16), (13, 16))
+        case .today:
+            p.addArc(center: CGPoint(x: 12, y: 12), radius: 9.08,
+                     startAngle: .degrees(-10.6), endAngle: .degrees(298), clockwise: false)
+            p.line((7.8, 11.35), (11.35, 14.95), (20.5, 5.4))
+        case .week:
+            // Reuse the tab's bound calendar without its animated 二.
+            let calendar = HomeTabArtwork(surface: .routines, active: false, progress: 1)
+            p.addPath(calendar.back)
+            p.addPath(calendar.outline)
+            p.line((6.83, 12.83), (9.12, 15.65), (14.24, 10.38))
+        case .edit:
+            // Open the corner of the page around a diagonally cut pen nib.
+            p.move(to: CGPoint(x: 11.2, y: 3.9))
+            p.addLine(to: CGPoint(x: 8.1, y: 3.9))
+            p.curve(4.4, 3.9, 2.9, 5.4, 2.9, 9.1)
+            p.addLine(to: CGPoint(x: 2.9, y: 15.8))
+            p.curve(2.9, 19.5, 4.4, 21, 8.1, 21)
+            p.addLine(to: CGPoint(x: 14.9, y: 21))
+            p.curve(18.6, 21, 20.1, 19.5, 20.1, 15.8)
+            p.addLine(to: CGPoint(x: 20.1, y: 12.8))
+            p.line((8.1, 15.9), (9.15, 11.95), (17.65, 3.45))
+            p.curve(19.6, 1.5, 22.5, 4.4, 20.55, 6.35)
+            p.addLine(to: CGPoint(x: 12.05, y: 14.85))
+            p.closeSubpath()
+            p.line((15.8, 5.3), (18.7, 8.2))
+        case .review:
+            p.box(3.15, 2.85, 17.7, 18.3, radius: 4.6)
+            p.line((7.9, 15.9), (7.9, 12.5))
+            p.line((12, 15.9), (12, 8.05))
+            p.line((16.1, 15.9), (16.1, 10.4))
+            p = p.applying(CGAffineTransform(translationX: 12, y: 12)
+                .rotated(by: -.pi / 45).translatedBy(x: -12, y: -12))
+        }
+        return p
+    }
+}
+
 enum ProfileIcon: CaseIterable, View {
-    case review, completed, archive, archiveTime, bell, alarm, notification, digest
-    case appearance, ambient, lock, cloud, storage, about, refresh, trash, edit
+    case completed, archive, archiveTime, bell, alarm, notification, digest
+    case appearance, ambient, lock, cloud, storage, guide, test, export, about, refresh, trash
 
     var body: some View {
         path.stroke(style: iconStroke)
@@ -35,11 +88,6 @@ enum ProfileIcon: CaseIterable, View {
     var path: Path {
         var p = Path()
         switch self {
-        case .review:
-            p.box(2.8, 3, 18.4, 18, radius: 4.5)
-            p.line((7.6, 16), (7.6, 12.6))
-            p.line((12, 16), (12, 8))
-            p.line((16.4, 16), (16.4, 10.5))
         case .completed:
             p.circle(12, 12, 9.1)
             p.line((7.7, 12), (10.7, 15), (16.5, 9))
@@ -136,6 +184,31 @@ enum ProfileIcon: CaseIterable, View {
             p.curve(17.5, 4, 18.4, 4.6, 18.9, 6.2)
             p.addLine(to: CGPoint(x: 21.4, y: 14.1))
             p.line((6.1, 16), (8.1, 16))
+        case .test:
+            p.circle(12, 12, 9.6)
+            p.line((5.7, 12.4), (8.6, 12.4), (10.5, 7.4), (13.5, 16.6), (15.4, 12.4), (18.3, 12.4))
+        case .export:
+            p.move(to: CGPoint(x: 7, y: 8.5))
+            p.addLine(to: CGPoint(x: 5.5, y: 8.5))
+            p.curve(4, 8.5, 3, 9.6, 3, 11)
+            p.line((3, 11), (3, 18.5))
+            p.curve(3, 20, 4, 21, 5.5, 21)
+            p.addLine(to: CGPoint(x: 18.5, y: 21))
+            p.curve(20, 21, 21, 20, 21, 18.5)
+            p.addLine(to: CGPoint(x: 21, y: 11))
+            p.curve(21, 9.6, 20, 8.5, 18.5, 8.5)
+            p.addLine(to: CGPoint(x: 17, y: 8.5))
+            p.line((12, 15), (12, 2.6))
+            p.line((8.4, 6.1), (12, 2.5), (15.6, 6.1))
+        case .guide:
+            p.move(to: CGPoint(x: 12, y: 6))
+            p.curve(9, 4, 5, 4, 2, 5)
+            p.addLine(to: CGPoint(x: 2, y: 19))
+            p.curve(5, 18, 9, 18, 12, 20)
+            p.curve(15, 18, 19, 18, 22, 19)
+            p.addLine(to: CGPoint(x: 22, y: 5))
+            p.curve(19, 4, 15, 4, 12, 6)
+            p.addLine(to: CGPoint(x: 12, y: 20))
         case .about:
             p.circle(12, 12, 9.3)
             p.circle(12, 7.7, 0.8)
@@ -154,12 +227,6 @@ enum ProfileIcon: CaseIterable, View {
             p.addLine(to: CGPoint(x: 19, y: 6.5))
             p.line((10, 10.5), (10, 16.6))
             p.line((14, 10.5), (14, 16.6))
-        case .edit:
-            p.line((3.2, 20.8), (4.4, 15.5), (16.1, 3.8))
-            p.curve(18.7, 1.2, 22.8, 5.3, 20.2, 7.9)
-            p.addLine(to: CGPoint(x: 8.5, y: 19.6))
-            p.closeSubpath()
-            p.line((13.9, 6), (18, 10.1))
         }
         return p
     }

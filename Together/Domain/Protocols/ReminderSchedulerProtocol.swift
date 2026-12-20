@@ -1,6 +1,20 @@
 import Foundation
 
+nonisolated enum ReminderTestRequest: Sendable, Equatable {
+    case notification
+    case confirmedAlarm
+
+    static let delay: TimeInterval = 10
+    var delivery: PeriodicReminderDelivery { self == .confirmedAlarm ? .alarm : .notification }
+}
+
+nonisolated enum ReminderTestError: Error {
+    case unavailable, permissionRequired, settingsChanged, alreadyPending
+}
+
 protocol ReminderSchedulerProtocol: Sendable {
+    func scheduleTestReminder(_ request: ReminderTestRequest) async throws -> Date
+    func cancelTestReminder() async
     func syncTaskReminder(for item: Item) async
     func removeTaskReminder(for itemID: UUID) async
     func snoozeTaskReminder(itemID: UUID, title: String, body: String, delay: TimeInterval) async
@@ -25,6 +39,12 @@ protocol ReminderSchedulerProtocol: Sendable {
 }
 
 extension ReminderSchedulerProtocol {
+    func scheduleTestReminder(_ request: ReminderTestRequest) async throws -> Date {
+        throw ReminderTestError.unavailable
+    }
+
+    func cancelTestReminder() async {}
+
     func resync(tasks: [Item], projects: [Project]) async {
         await resync(
             spaceID: tasks.compactMap(\.spaceID).first ?? projects.compactMap(\.spaceID).first,

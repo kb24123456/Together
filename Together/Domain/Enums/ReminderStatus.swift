@@ -4,6 +4,7 @@ enum ReminderTargetType: String, Hashable, Sendable {
     case item
     case project
     case periodicTask
+    case reminderTest
     /// Kept so upgrades can remove the single 18:00 summary request used by older builds.
     case dailySummary
     case dailyMorningSummary
@@ -13,7 +14,7 @@ enum ReminderTargetType: String, Hashable, Sendable {
         switch self {
         case .dailySummary, .dailyMorningSummary, .dailyEveningSummary:
             return true
-        case .item, .project, .periodicTask:
+        case .item, .project, .periodicTask, .reminderTest:
             return false
         }
     }

@@ -170,11 +170,10 @@ final class HomeViewModel {
     private var animatingCompletionOccurrenceKeys: Set<HomeItemOccurrenceKey> = []
     private var animatingReopeningOccurrenceKeys: Set<HomeItemOccurrenceKey> = []
     private var taskFollowMutationIDs: Set<UUID> = []
-    var isWeeklyCompletedSheetPresented = false
-    var isWeeklyCompletedSheetLoading = false
-    var didFailLoadingWeeklyCompletedSheet = false
-    var weeklyCompletedSheetItems: [Item] = []
-    var weeklyCompletedEntryCount = 0
+    private var quickQueues: [UUID: TodoQuickQueue] = [:]
+    @ObservationIgnored private var quickWrites: [UUID: Task<Void, Never>] = [:]
+    private(set) var completionCounts: [HomeCompletionScope: Int] = [:]
+    @ObservationIgnored private var completionCountRevision = 0
     var isPerformingSnooze = false
     private(set) var batchSelectionAnchorDay: Date?
     private(set) var batchSelectedItemIDs: Set<UUID> = []
@@ -671,8 +670,8 @@ final class HomeViewModel {
         guard let spaceID = sessionStore.currentSpace?.id else {
             cancelBatchSelection()
             items = []
-            weeklyCompletedSheetItems = []
-            weeklyCompletedEntryCount = 0
+            completionCounts = [:]
+            completionCountRevision &+= 1
             insertedItemIDs = []
             loadState = .loaded
             reloadRevision += 1
@@ -693,7 +692,7 @@ final class HomeViewModel {
                 completedBefore: completedRange.upperBound ?? .distantFuture
             )
             StartupTrace.mark("HomeViewModel.reload.fetch.end reason=\(reason) count=\(fetchedItems.count)")
-            await refreshWeeklyCompletedEntryCount(spaceID: spaceID)
+            await refreshCompletionCounts()
             StartupTrace.mark("HomeViewModel.reload.weeklyCount.end reason=\(reason)")
             let visibleItemIDs = Set(fetchedItems.map(\.id))
             let persistedInsertedIDs = insertedItemIDs.intersection(visibleItemIDs)
@@ -892,13 +891,71 @@ final class HomeViewModel {
         mutateInlineDraft { $0.isUrgent = isUrgent }
     }
 
+    func isUpdatingTimelineItem(_ id: UUID) -> Bool {
+        quickQueues[id] != nil || isUpdatingTaskFollow(id)
+    }
+
+    func timelineDraft(for id: UUID) -> TaskDraft? {
+        guard let item = item(for: id) else { return nil }
+        let base = TaskDraft(item: item)
+        var draft = quickQueues[id]?.applying(to: base) ?? base
+        draft.subtasks.sort { $0.sortOrder < $1.sortOrder }
+        return draft
+    }
+
+    // This work belongs to the task, not the lifetime of its expanded row.
+    func submitQuickChange(_ change: TodoQuickChange, for id: UUID) {
+        guard selectedItemID != id, !isUpdatingTaskFollow(id),
+              let spaceID = sessionStore.currentSpace?.id,
+              let actorID = sessionStore.currentUser?.id,
+              let original = item(for: id), original.spaceID == spaceID,
+              !original.isArchived, !original.isDraft, original.repeatRule == nil,
+              original.status != .completed, original.completedAt == nil else { return }
+
+        quickQueues[id, default: TodoQuickQueue()].append(change)
+        guard quickWrites[id] == nil else { return }
+        quickWrites[id] = Task { @MainActor in
+            defer {
+                quickQueues[id] = nil
+                quickWrites[id] = nil
+            }
+            while let batch = quickQueues[id], !batch.changes.isEmpty {
+                guard let current = item(for: id), current.spaceID == spaceID,
+                      sessionStore.currentSpace?.id == spaceID, sessionStore.currentUser?.id == actorID,
+                      !current.isArchived, current.status != .completed, current.completedAt == nil else { return }
+                let before = TaskDraft(item: current)
+                let draft = batch.applying(to: before)
+                if draft != before {
+                    let generation = updateFeedbackGeneration
+                    do {
+                        let saved = try await taskApplicationService.updateTask(
+                            in: spaceID, taskID: id, actorID: actorID, draft: draft
+                        )
+                        guard sessionStore.currentSpace?.id == spaceID, item(for: id) != nil else { return }
+                        replaceItemPreservingOrder(saved)
+                        emitTaskMutation(spaceID: spaceID)
+                        recordUpdateFeedback(before: current, after: saved, generation: generation)
+                    } catch {
+                        presentOperationError("任务更新失败，请重试。")
+                    }
+                }
+                quickQueues[id]?.finish(batch.changes.count)
+            }
+        }
+    }
+
+    func waitForQuickChanges(for id: UUID) async {
+        while let write = quickWrites[id] { await write.value }
+    }
+
     func isUpdatingTaskFollow(_ itemID: UUID) -> Bool {
         taskFollowMutationIDs.contains(itemID)
     }
 
     func toggleTaskFollow(_ itemID: UUID) async {
+        await waitForQuickChanges(for: itemID)
         guard
-            taskFollowMutationIDs.contains(itemID) == false,
+            !isUpdatingTaskFollow(itemID),
             let spaceID = sessionStore.currentSpace?.id,
             let actorID = sessionStore.currentUser?.id,
             let original = item(for: itemID),
@@ -1237,78 +1294,45 @@ final class HomeViewModel {
         }
     }
 
-    func presentWeeklyCompletedSheet() async {
-        isWeeklyCompletedSheetPresented = true
-        await loadWeeklyCompletedSheet()
+    func loadCompletedItems(_ scope: HomeCompletionScope) async throws -> [Item] {
+        guard let spaceID = sessionStore.currentSpace?.id else { return [] }
+        let bounds = scope.range.bounds(for: .now, calendar: calendar)
+        let items = try await itemRepository.fetchCompletedItems(
+            spaceID: spaceID,
+            searchText: nil,
+            completedFrom: bounds.lowerBound,
+            completedBefore: bounds.upperBound,
+            before: nil,
+            limit: .max
+        )
+        try Task.checkCancellation()
+        guard spaceID == sessionStore.currentSpace?.id else { throw CancellationError() }
+        completionCounts[scope] = items.count
+        return items.sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
     }
 
-    func dismissWeeklyCompletedSheet() {
-        isWeeklyCompletedSheetPresented = false
-    }
-
-    func loadWeeklyCompletedSheet() async {
-        guard let spaceID = sessionStore.currentSpace?.id else {
-            weeklyCompletedSheetItems = []
-            weeklyCompletedEntryCount = 0
-            didFailLoadingWeeklyCompletedSheet = false
-            return
-        }
-
-        isWeeklyCompletedSheetLoading = true
-        defer { isWeeklyCompletedSheetLoading = false }
-
-        let range = CompletedTaskRange.workweekExcludingToday.bounds(for: .now, calendar: calendar)
-        didFailLoadingWeeklyCompletedSheet = false
-
-        do {
-            weeklyCompletedSheetItems = try await itemRepository.fetchCompletedItems(
-                spaceID: spaceID,
-                searchText: nil,
-                completedFrom: range.lowerBound,
-                completedBefore: range.upperBound,
-                before: nil,
-                limit: 60
-            )
-        } catch {
-            weeklyCompletedSheetItems = []
-            didFailLoadingWeeklyCompletedSheet = true
-        }
-
-        do {
-            weeklyCompletedEntryCount = try await itemRepository.completedItemCount(
-                spaceID: spaceID,
-                completedFrom: range.lowerBound,
-                completedBefore: range.upperBound
-            )
-        } catch {
-            weeklyCompletedEntryCount = weeklyCompletedSheetItems.count
-        }
-    }
-
-    private func refreshWeeklyCompletedEntryCount(spaceID: UUID) async {
-        let weeklyRange = CompletedTaskRange.workweekExcludingToday.bounds(for: .now, calendar: calendar)
-
-        do {
-            weeklyCompletedEntryCount = try await itemRepository.completedItemCount(
-                spaceID: spaceID,
-                completedFrom: weeklyRange.lowerBound,
-                completedBefore: weeklyRange.upperBound
-            )
-        } catch {
+    private func refreshCompletionCounts() async {
+        guard let spaceID = sessionStore.currentSpace?.id else { return }
+        completionCountRevision &+= 1
+        let revision = completionCountRevision
+        let reference = Date.now
+        var counts: [HomeCompletionScope: Int] = [:]
+        for scope in HomeCompletionScope.allCases {
+            let range = scope.range.bounds(for: reference, calendar: calendar)
             do {
-                let fallbackItems = try await itemRepository.fetchCompletedItems(
-                    spaceID: spaceID,
-                    searchText: nil,
-                    completedFrom: weeklyRange.lowerBound,
-                    completedBefore: weeklyRange.upperBound,
-                    before: nil,
-                    limit: 60
+                counts[scope] = try await itemRepository.completedItemCount(
+                    spaceID: spaceID, completedFrom: range.lowerBound, completedBefore: range.upperBound
                 )
-                weeklyCompletedEntryCount = fallbackItems.count
             } catch {
-                weeklyCompletedEntryCount = 0
+                // Keep count failures independent of the task list. Never present a truncated total.
+                counts[scope] = try? await itemRepository.fetchCompletedItems(
+                    spaceID: spaceID, searchText: nil, completedFrom: range.lowerBound,
+                    completedBefore: range.upperBound, before: nil, limit: .max
+                ).count
             }
         }
+        guard revision == completionCountRevision, spaceID == sessionStore.currentSpace?.id else { return }
+        completionCounts = counts
     }
 
     func snoozeItem(_ itemID: UUID) async {
@@ -1435,10 +1459,6 @@ final class HomeViewModel {
 
     var todayCompletedEntryCount: Int {
         completedEntryCount
-    }
-
-    var hasWeeklyCompletedEntries: Bool {
-        weeklyCompletedEntryCount > 0
     }
 
     var overdueEntryCount: Int {
@@ -1614,6 +1634,7 @@ final class HomeViewModel {
         withTransaction(transaction) {
             items = fetchedItems
         }
+        await refreshCompletionCounts()
         reloadRevision += 1
     }
 

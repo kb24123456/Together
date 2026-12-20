@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var homeBottomBarTop: CGFloat? = nil
+}
+
 // The tabs and add button stay with the source page throughout navigation.
 struct HomeBottomBar: ViewModifier {
     let visible: Bool
@@ -9,19 +13,26 @@ struct HomeBottomBar: ViewModifier {
     @Environment(AppContext.self) private var appContext
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var barTop: CGFloat?
 
     func body(content: Content) -> some View {
         GeometryReader { geometry in
-            content.safeAreaBar(edge: .bottom, spacing: 0) {
-                if visible {
-                    bar(in: geometry)
+            content
+                .environment(\.homeBottomBarTop, visible ? barTop : nil)
+                .safeAreaBar(edge: .bottom, spacing: 0) {
+                    if visible {
+                        bar(in: geometry)
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
+                                barTop = $0
+                            }
+                    }
                 }
-            }
         }
     }
 
     private func bar(in geometry: GeometryProxy) -> some View {
-        let diameter = HomeTabBarLayout.diameter
+        let hitDiameter = HomeTabBarLayout.hitDiameter
+        let buttonDiameter = HomeTabBarLayout.addButtonDiameter
         var cornerRadius: CGFloat = 0
         if #available(iOS 27.0, *) {
             let bounds = CGRect(origin: .zero, size: geometry.size)
@@ -39,24 +50,23 @@ struct HomeBottomBar: ViewModifier {
                 guard enabled else { return }
                 router.selectTab(target)
             }
-            .frame(width: layout.tabWidth, height: diameter)
+            .frame(width: layout.tabWidth, height: hitDiameter)
 
             Button(action: create) {
                 Image(systemName: "plus")
-                    .font(.system(size: 23, weight: .medium))
+                    .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
+                    .frame(width: buttonDiameter, height: buttonDiameter)
+                    .glassEffect(.regular.tint(.black).interactive(), in: .circle)
+                    .matchedTransitionSource(id: TaskCreationTransitionSource.addButton, in: creationTransition) {
+                        $0.clipShape(.rect(cornerRadius: buttonDiameter / 2))
+                    }
+                    .frame(width: hitDiameter, height: hitDiameter)
+                    .contentShape(.circle)
             }
+            .buttonStyle(.plain)
             .accessibilityIdentifier("together.bottom-toolbar.add")
             .accessibilityLabel(router.currentSurface == .routines ? "新建定期任务" : "新建待办")
-            .matchedTransitionSource(id: TaskCreationTransitionSource.addButton, in: creationTransition) {
-                $0.clipShape(.rect(cornerRadius: diameter / 2))
-            }
-            .controlSize(.extraLarge)
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.circle)
-            .tint(.black)
-            .frame(width: diameter, height: diameter)
         }
         .allowsHitTesting(enabled)
         .accessibilityHidden(!enabled)

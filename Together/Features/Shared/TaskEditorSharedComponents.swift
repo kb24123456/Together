@@ -123,6 +123,7 @@ struct TaskAttributeLabel: View {
     let title: String
     let isConfigured: Bool
     var usesFollowMascot = false
+    var actionIcon: HomeActionIcon?
     var tint: Color? = nil
     var isCircular = false
     var usesContinuousCapsule = false
@@ -188,7 +189,12 @@ struct TaskAttributeLabel: View {
 
     @ViewBuilder
     private var iconView: some View {
-        if usesFollowMascot {
+        if let actionIcon {
+            actionIcon
+                .scaleEffect(18.0 / 24)
+                .frame(width: 18, height: 18)
+                .accessibilityHidden(true)
+        } else if usesFollowMascot {
             TaskFollowMascotView(colorScheme: colorScheme, isMuted: !isConfigured)
                 .frame(width: 34, height: 34)
                 .accessibilityHidden(true)

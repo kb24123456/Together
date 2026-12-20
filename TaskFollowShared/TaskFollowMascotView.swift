@@ -32,7 +32,7 @@ struct TaskFollowMascotView: View {
 /// Frozen upper-right pose (yaw 0.64, pitch 0.60), radius 184.
 /// Uses the existing sphere-eye-projection.py and Idle_GazeUpRight eye parameters;
 /// these curves preserve surface wrapping and perspective across the shared sizes.
-private struct TaskFollowMascotEyes: Shape {
+struct TaskFollowMascotEyes: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()
         path.move(to: CGPoint(x: 2.6142, y: -93.5576))

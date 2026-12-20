@@ -62,7 +62,7 @@ enum NotificationActionCatalog {
         switch targetType {
         case .item:
             return taskCategoryIdentifier
-        case .project, .periodicTask, .dailySummary, .dailyMorningSummary, .dailyEveningSummary:
+        case .project, .periodicTask, .reminderTest, .dailySummary, .dailyMorningSummary, .dailyEveningSummary:
             return genericCategoryIdentifier
         }
     }

@@ -9,8 +9,8 @@ struct ProfilePrivacyPolicyView: View {
                 policySection(
                     title: "一、应用处理的信息",
                     content: """
-                    1. 本机生成的用户 ID：用于个人资料展示和数据归属。
-                    2. 昵称与头像：用于个人资料展示。
+                    1. 本机生成的用户 ID：用于标识数据归属。
+                    2. 旧版本保存的昵称与头像可能随 iCloud 恢复，当前版本不再提供资料编辑入口。
                     3. 应用内创建的内容：待办、子任务、定期任务、备注和任务履历，用于核心功能、同步与恢复。
 
                     这些内容保存在本机和您的私人 iCloud 数据库中，开发者不提供浏览用户私人任务的服务器后台。当前版本不集成第三方广告、行为分析或崩溃分析 SDK，不进行广告追踪。
@@ -20,7 +20,7 @@ struct ProfilePrivacyPolicyView: View {
                 policySection(
                     title: "二、权限使用",
                     content: """
-                    拍摄头像时，一二会请求相机权限。选择头像时，应用仅接收您选中的照片。通过系统分享或快捷指令添加截图时，文字识别在设备上完成。您确认后，应用才会保存截图及对应待办。
+                    通过系统分享或快捷指令添加截图时，文字识别在设备上完成。您确认后，应用才会保存截图及对应待办。
 
                     通知和系统闹钟用于任务提醒；Face ID 或 Touch ID 用于应用锁定。应用不读取或保存面容、指纹模板。任务内容可能按您的设置显示在通知、小组件、锁定屏幕和实时活动中。
 
@@ -49,7 +49,7 @@ struct ProfilePrivacyPolicyView: View {
                 policySection(
                     title: "五、您的权利",
                     content: """
-                    您可以在应用内查看、修改个人资料，或通过个人设置中的“数据管理”删除全部数据。云端删除受网络与 iCloud 同步状态影响；仅卸载应用不等于删除 iCloud 数据。
+                    您可以通过“设置”中的“数据管理”删除全部数据，包括历史昵称和头像。云端删除受网络与 iCloud 同步状态影响；仅卸载应用不等于删除 iCloud 数据。
 
                     本政策适用于 2.0 个人待办版本。旧版第三方服务中的数据不会自动迁入 iCloud；旧版政策保留在线上文档中。
                     """
@@ -57,7 +57,7 @@ struct ProfilePrivacyPolicyView: View {
 
                 legalLinks
 
-                Text("更新日期：2026 年 9 月 18 日")
+                Text("页面更新日期：2026 年 12 月 18 日")
                     .font(AppTheme.typography.sized(13, weight: .medium))
                     .foregroundStyle(AppTheme.colors.textTertiary)
                     .padding(.top, AppTheme.spacing.sm)

@@ -37,6 +37,13 @@ struct MascotTransferState {
 }
 
 enum MascotTransferGeometry {
+    /// The sphere is centered at (256, 240) inside a 512pt artboard.
+    static func canvas(centeredAt center: CGPoint, diameter: CGFloat) -> CGRect {
+        let scale = diameter / 368
+        return CGRect(x: center.x - 256 * scale, y: center.y - 240 * scale,
+                      width: 512 * scale, height: 512 * scale)
+    }
+
     /// Converts a local anchor to the presented controller's final frame, including scale.
     static func map(_ rect: CGRect, from bounds: CGRect, to frame: CGRect) -> CGRect? {
         guard isUsable(rect), isUsable(bounds), isUsable(frame) else { return nil }

@@ -27,6 +27,7 @@ actor LocalReminderScheduler: ReminderSchedulerProtocol {
     private let calendar: Calendar
     private let now: @Sendable () -> Date
     private let searchWindowDays = 730
+    private var pendingTest: (id: UUID, date: Date, request: ReminderTestRequest)?
     private var taskRemindersEnabled = true
     private var dailySummariesEnabled = false
     private var preferredReminderDelivery: PeriodicReminderDelivery
@@ -144,6 +145,7 @@ actor LocalReminderScheduler: ReminderSchedulerProtocol {
     ) async {
         taskRemindersEnabled = includeTaskReminders
         dailySummariesEnabled = includeTaskReminders && includeDailySummary
+        if !includeTaskReminders { await cancelTestReminder() }
         let projectNotifications = includeTaskReminders
             ? projects.compactMap(makeProjectNotification(for:))
             : []
@@ -520,13 +522,74 @@ actor LocalReminderScheduler: ReminderSchedulerProtocol {
         await routineAlarmService.cancel(id: taskID)
     }
 
+    // Tests never enter task storage or fall back to a different delivery channel.
+    func scheduleTestReminder(_ request: ReminderTestRequest) async throws -> Date {
+        switch request {
+        case .confirmedAlarm:
+            guard await routineAlarmService.authorizationStatus() == .authorized else {
+                throw ReminderTestError.permissionRequired
+            }
+        case .notification:
+            guard await notificationService.authorizationStatus() == .authorized else {
+                throw ReminderTestError.permissionRequired
+            }
+        }
+        try Task.checkCancellation()
+        guard taskRemindersEnabled, preferredReminderDelivery == request.delivery else {
+            throw ReminderTestError.settingsChanged
+        }
+        let start = now()
+        if let pendingTest, pendingTest.date > start { throw ReminderTestError.alreadyPending }
+        let id = UUID()
+        let date = start.addingTimeInterval(ReminderTestRequest.delay)
+        pendingTest = (id, date, request)
+        do {
+            switch request {
+            case .confirmedAlarm:
+                try await routineAlarmService.schedule(id: id, title: "一二 · 测试闹钟", at: date)
+            case .notification:
+                try await notificationService.schedule([AppNotification(
+                    id: id, spaceID: nil, targetID: id, targetType: .reminderTest,
+                    channel: .localNotification, status: .scheduled,
+                    title: "一二 · 测试通知", body: "你已收到这条测试提醒。",
+                    scheduledAt: date, deliveredAt: nil
+                )])
+            }
+            guard pendingTest?.id == id else {
+                await removeTestReminder(id: id, request: request)
+                throw CancellationError()
+            }
+            return date
+        } catch {
+            if pendingTest?.id == id { pendingTest = nil }
+            throw error
+        }
+    }
+
+    func cancelTestReminder() async {
+        guard let test = pendingTest else { return }
+        pendingTest = nil
+        await removeTestReminder(id: test.id, request: test.request)
+    }
+
+    private func removeTestReminder(id: UUID, request: ReminderTestRequest) async {
+        switch request {
+        case .notification:
+            await notificationService.cancel([AppNotification.identifier(for: .reminderTest, targetID: id)])
+        case .confirmedAlarm:
+            await routineAlarmService.cancel(id: id)
+        }
+    }
+
     func reminderDeliveryPreference() async -> PeriodicReminderDelivery {
         preferredReminderDelivery
     }
 
     func updateReminderDeliveryPreference(_ delivery: PeriodicReminderDelivery) async {
+        let changed = preferredReminderDelivery != delivery
         preferredReminderDelivery = delivery
         deliveryPreferences.update(delivery)
+        if changed { await cancelTestReminder() }
     }
 
     func alarmAuthorizationStatus() async -> RoutineAlarmAuthorizationStatus {

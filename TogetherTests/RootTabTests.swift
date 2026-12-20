@@ -10,6 +10,19 @@ struct RootTabTests {
         #expect(RootSurface.allCases == [.today, .routines, .screenshots])
     }
 
+    @Test func homeActionsFitTheCanvasAndReuseTheTabCalendar() {
+        let canvas = CGRect(x: 0, y: 0, width: 24, height: 24)
+        for icon in HomeActionIcon.allCases {
+            let bounds = icon.path.cgPath.boundingBoxOfPath
+            #expect(!bounds.isEmpty)
+            #expect(canvas.insetBy(dx: 1, dy: 1).contains(bounds))
+        }
+        #expect(HomeActionIcon.settings.path.boundingRect == CGRect(x: 3, y: 8, width: 18, height: 8))
+        let calendar = HomeTabArtwork(surface: .routines, active: false, progress: 1)
+        let outline = calendar.back.cgPath.boundingBoxOfPath.union(calendar.outline.cgPath.boundingBoxOfPath)
+        #expect(HomeActionIcon.week.path.cgPath.boundingBoxOfPath == outline)
+    }
+
     @Test func profileAndTabArtworkFitTheirCanvasThroughoutPlayback() {
         let bounds = CGRect(x: 0, y: 0, width: 24, height: 24).insetBy(dx: 0.825, dy: 0.825)
         for icon in ProfileIcon.allCases {
@@ -77,6 +90,23 @@ struct RootTabTests {
         }
     }
 
+    @Test(arguments: RootSurface.allCases)
+    func settingsPreserveTabUntilAnExplicitReset(_ surface: RootSurface) {
+        let router = AppRouter()
+        router.currentSurface = surface
+        router.isProfilePresented = true
+        for target in RootSurface.allCases { router.selectTab(target) }
+        #expect(router.currentSurface == surface)
+        #expect(router.scrollToTopRevision == 0)
+        router.isProfilePresented = false
+        #expect(router.currentSurface == surface)
+        router.isProfilePresented = true
+        router.resetToToday()
+        #expect(!router.isProfilePresented)
+        #expect(router.currentSurface == .today)
+        #expect(router.scrollToTopRevision == 0)
+    }
+
     @Test func rapidTabChangesAndReversalsUseTheLatestPageWithoutScrolling() {
         for start in RootSurface.allCases {
             for next in RootSurface.allCases where next != start {
@@ -97,7 +127,7 @@ struct RootTabTests {
     @Test(arguments: [320.0, 375.0, 390.0, 402.0, 430.0, 440.0])
     func portraitMarginsMatchTheBottomSafeArea(width: CGFloat) {
         let layout = HomeTabBarLayout(width: width, bottomSafeArea: 34, cornerRadius: 0, compactHeight: false)
-        let side = (width - layout.tabWidth - HomeTabBarLayout.spacing - HomeTabBarLayout.diameter) / 2
+        let side = (width - layout.tabWidth - HomeTabBarLayout.spacing - HomeTabBarLayout.hitDiameter) / 2
         #expect(side == 34)
         #expect(side == 34 + layout.bottomPadding)
         #expect(layout.tabWidth >= 3 * 44)
@@ -107,8 +137,8 @@ struct RootTabTests {
 
     @Test func cornerCentersRespectSafeAreaAndLandscapeUsesCompactWidth() {
         let largeCorner = HomeTabBarLayout(width: 440, bottomSafeArea: 34, cornerRadius: 68, compactHeight: false)
-        let side = (440 - largeCorner.tabWidth - HomeTabBarLayout.spacing - HomeTabBarLayout.diameter) / 2
-        #expect(side + HomeTabBarLayout.diameter / 2 == 68)
+        let side = (440 - largeCorner.tabWidth - HomeTabBarLayout.spacing - HomeTabBarLayout.hitDiameter) / 2
+        #expect(side + HomeTabBarLayout.hitDiameter / 2 == 68)
         #expect(34 + largeCorner.bottomPadding == side)
         let smallCorner = HomeTabBarLayout(width: 402, bottomSafeArea: 34, cornerRadius: 60, compactHeight: false)
         #expect(smallCorner.bottomPadding == 0 && smallCorner.tabWidth == 260)
@@ -123,7 +153,8 @@ struct RootTabTests {
         let layout = HomeTabBarLayout(width: width, bottomSafeArea: 34, cornerRadius: 0, compactHeight: false)
         let item = layout.itemWidth
         #expect(item >= 44)
-        #expect(HomeTabBarLayout.diameter == 62 && HomeTabBarLayout.spacing == 12)
+        #expect(HomeTabBarLayout.hitDiameter == 62 && HomeTabBarLayout.spacing == 12)
+        #expect(HomeTabBarLayout.addButtonDiameter == 48)
         let restingWidth = min(68, item)
         for step in -2...42 {
             let position = CGFloat(step) / 20

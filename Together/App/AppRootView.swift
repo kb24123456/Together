@@ -2,26 +2,28 @@ import SwiftData
 import SwiftUI
 
 private enum AppRootRoute: Hashable {
-    case profile
+    case completedRecords(HomeCompletionScope)
     case completedHistory(CompletedHistoryFilter)
     case executionReview
 }
 
 struct AppRootView: View {
+    let mascotSession: MascotPlaybackSession
     @Environment(AppContext.self) private var appContext
 
     var body: some View {
         @Bindable var context = appContext
         Group {
             if let store = appContext.container.modelContainer {
-                ScreenshotTimelineContext { HomeRootContent() }.modelContainer(store)
+                ScreenshotTimelineContext {
+                    HomeRootContent(mascotSession: mascotSession)
+                }.modelContainer(store)
             } else {
-                HomeRootContent()
+                HomeRootContent(mascotSession: mascotSession)
                     .modifier(ScreenshotBackgroundBlur())
             }
         }
         .environment(appContext)
-        .environment(\.isMascotSurfaceUncovered, !appContext.sessionStore.isAppLocked)
         .preferredColorScheme(appContext.appearanceManager.resolvedColorScheme)
         .alert("截图待办尚未导入", isPresented: $context.screenshotImportNeedsRetry) {
             Button("重试") { Task { await appContext.importSharedScreenshots() } }
@@ -35,22 +37,18 @@ struct AppRootView: View {
 struct HomeRootContent: View {
     @Environment(AppContext.self) private var appContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
-    @State private var mascotSession = MascotPlaybackSession()
+    let mascotSession: MascotPlaybackSession
     @State private var isHomeMascotInteracting = false
     @State private var rootNavigationPath = NavigationPath()
     @State private var taskCreationDestination: TaskCreationDestination?
     @State private var pendingCreatedTaskReveal: TaskCreationDestination?
     @State private var activeTaskDetailPresentation: TaskDetailPresentation?
     @State private var screenshotPeek: ScreenshotPeek?
-    @State private var screenshotSummary = ""
-    @Namespace private var galleryTransition
     @Namespace private var screenshotDetailTransition
-    @State private var isWeeklyReviewMenuPresented = false
-    @State private var weeklyReviewMenuSourceFrame: CGRect = .zero
-    @AccessibilityFocusState private var weeklyReviewMenuFocus: HomeWeeklyReviewMenuFocus?
+    @State private var isCompletionMenuPresented = false
+    @State private var completionMenuDismissRevision = 0
+    @Namespace private var completionTransition
     @Namespace private var taskCreationTransition
     @Namespace private var taskDetailTransition
 
@@ -62,6 +60,7 @@ struct HomeRootContent: View {
 
     private var isHomeSurfaceVisible: Bool {
         rootNavigationPath.isEmpty
+            && !appContext.router.isProfilePresented
             && activeTaskDetailPresentation == nil
             && taskCreationDestination == nil
     }
@@ -71,9 +70,7 @@ struct HomeRootContent: View {
             isVisible: isHomeSurfaceVisible
                 && scenePhase == .active
                 && (screenshotPeek == nil || galleryItem != nil)
-                && !isWeeklyReviewMenuPresented
                 && !appContext.homeViewModel.isOverdueSheetPresented
-                && !appContext.homeViewModel.isWeeklyCompletedSheetPresented
                 && appContext.homeViewModel.dateArrangementSession == nil
                 && !appContext.sessionStore.isAppLocked,
             hasOverdueTasks: displayedRootSurface == .today
@@ -95,7 +92,7 @@ struct HomeRootContent: View {
                 rootSurfaceView()
                     .modifier(HomeBottomBar(
                         visible: !appContext.homeViewModel.isBatchSelecting,
-                        enabled: isHomeSurfaceVisible && screenshotPeek == nil && !isWeeklyReviewMenuPresented,
+                        enabled: isHomeSurfaceVisible && screenshotPeek == nil && !isCompletionMenuPresented,
                         creationTransition: taskCreationTransition, create: createTask
                     ))
                     .modifier(ScreenshotPeekLayer(selection: $screenshotPeek))
@@ -105,15 +102,15 @@ struct HomeRootContent: View {
                         batchToolbar()
                     }
                     .modifier(HomeTitleAlignment())
-                    .environment(\.screenshotSummary, $screenshotSummary)
                     .navigationBarTitleDisplayMode(.inline)
-                    .navigationDestination(item: galleryBinding) { item in
-                        ScreenshotGalleryDetail(item: item, namespace: galleryTransition, mascot: mascotSession)
-                    }
                     .navigationDestination(for: AppRootRoute.self) { route in
                         switch route {
-                        case .profile:
-                            ProfileView(viewModel: appContext.profileViewModel)
+                        case .completedRecords(let scope):
+                            HomeCompletedPage(scope: scope, viewModel: appContext.homeViewModel) {
+                                let filter: CompletedHistoryFilter = scope == .today ? .specificDay(.now) : .week
+                                rootNavigationPath.append(AppRootRoute.completedHistory(filter))
+                            }
+                            .homeCompletionZoom(in: completionTransition, reduceMotion: reduceMotion)
                         case .completedHistory(let filter):
                             CompletedHistoryView(
                                 viewModel: appContext.profileViewModel.makeCompletedHistoryViewModel(initialFilter: filter)
@@ -123,6 +120,7 @@ struct HomeRootContent: View {
                                 loadReview: appContext.profileViewModel.executionReview,
                                 loadTaskReview: appContext.profileViewModel.taskLifecycleReview
                             )
+                            .homeCompletionZoom(in: completionTransition, reduceMotion: reduceMotion)
                         }
                     }
             }
@@ -133,12 +131,24 @@ struct HomeRootContent: View {
                         .accessibilityHidden(true)
                 }
             }
-            .blur(radius: weeklyReviewBackgroundBlurRadius)
-            .animation(weeklyReviewMenuAnimation, value: isWeeklyReviewMenuPresented)
-            .accessibilityHidden(isWeeklyReviewMenuPresented)
-
-            weeklyReviewMenuOverlay
-                .zIndex(20)
+        }
+        .allowsHitTesting(!router.isProfilePresented)
+        .accessibilityHidden(router.isProfilePresented)
+        .overlay {
+            // Keep the tab and its scroll position alive below a separate settings stack.
+            ZStack {
+                if router.isProfilePresented {
+                    NavigationStack {
+                        ProfileView(viewModel: appContext.profileViewModel)
+                    }
+                    .transition(reduceMotion ? .opacity : .move(edge: .leading))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(
+                reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.32),
+                value: router.isProfilePresented
+            )
         }
         .background(Color.clear)
         .fullScreenCover(item: $activeTaskDetailPresentation, onDismiss: didDismissTaskDetail) { presentation in
@@ -151,7 +161,13 @@ struct HomeRootContent: View {
         .font(AppTheme.typography.body)
         .tint(AppTheme.colors.title)
         .preferredColorScheme(appContext.appearanceManager.resolvedColorScheme)
-        .modifier(MascotPlaybackEnvironment(session: mascotSession))
+        .onChange(of: isCompletionMenuPresented) { _, presented in
+            if presented {
+                mascotSession.cancelUpdateNotice()
+            } else if !mascotSession.isEditing {
+                presentPendingUpdateFeedback()
+            }
+        }
     }
 
     var body: some View {
@@ -164,17 +180,8 @@ struct HomeRootContent: View {
         .onChange(of: galleryItem?.id) { _, id in
             if id != nil { mascotSession.cancelUpdateNotice() }
         }
-        .onChange(of: router.isProfilePresented) { _, isPresented in
-            guard isPresented else { return }
-            guard rootNavigationPath.count == 0 else { return }
-            rootNavigationPath.append(AppRootRoute.profile)
-        }
         .onChange(of: rootNavigationPath.count) { _, count in
-            if count == 0 {
-                router.isProfilePresented = false
-            } else {
-                invalidateUpdateAttention()
-            }
+            if count > 0 { invalidateUpdateAttention() }
         }
         .onChange(of: router.rootResetRevision) { _, _ in
             screenshotPeek = nil
@@ -211,7 +218,7 @@ struct HomeRootContent: View {
         }
         .onChange(of: displayedRootSurface) { _, _ in
             screenshotPeek = nil
-            isWeeklyReviewMenuPresented = false
+            isCompletionMenuPresented = false
             appContext.homeViewModel.cancelBatchSelection()
             invalidateUpdateAttention()
             isHomeMascotInteracting = false
@@ -251,23 +258,31 @@ struct HomeRootContent: View {
             viewModel: appContext.homeViewModel,
             routinesViewModel: appContext.routinesViewModel,
             screenshotDetailTransition: screenshotDetailTransition,
-            galleryTransition: galleryTransition,
-            isRootSurfaceVisible: isHomeSurfaceVisible && galleryItem == nil,
+            isRootSurfaceVisible: isHomeSurfaceVisible,
             isScreenshotPeekPresented: screenshotPeek != nil,
-            isWeeklyReviewMenuPresented: $isWeeklyReviewMenuPresented,
-            weeklyReviewMenuSourceFrame: $weeklyReviewMenuSourceFrame,
-            weeklyReviewMenuFocus: $weeklyReviewMenuFocus,
+            isCompletionMenuPresented: $isCompletionMenuPresented,
+            completionMenuDismissRevision: completionMenuDismissRevision,
+            completionTransition: completionTransition,
+            onExecutionReviewTapped: {
+                guard rootNavigationPath.isEmpty else { return }
+                rootNavigationPath.append(AppRootRoute.executionReview)
+            },
             onCreateTask: createTask,
             taskDetailTransition: taskDetailTransition,
             onOpenTaskDetail: openTaskDetail,
-            onCompletedHistoryTapped: { filter in
-                rootNavigationPath.append(AppRootRoute.completedHistory(filter))
+            onCompletedRecordsTapped: { scope in
+                guard rootNavigationPath.isEmpty else { return }
+                rootNavigationPath.append(AppRootRoute.completedRecords(scope))
             },
             onInteractionChanged: updateHomeMascotInteraction
         )
-        .simultaneousGesture(TapGesture().onEnded { recordHomeMascotActivity() })
         .simultaneousGesture(
-            DragGesture(minimumDistance: 10).onEnded { _ in recordHomeMascotActivity() }
+            TapGesture().onEnded { recordHomeMascotActivity() },
+            isEnabled: !isCompletionMenuPresented
+        )
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 10).onEnded { _ in recordHomeMascotActivity() },
+            isEnabled: !isCompletionMenuPresented
         )
     }
 
@@ -275,14 +290,8 @@ struct HomeRootContent: View {
         screenshotPeek?.gallery == nil ? nil : screenshotPeek
     }
 
-    private var galleryBinding: Binding<ScreenshotPeek?> {
-        Binding(get: { galleryItem }, set: { value in
-            if value != nil || galleryItem != nil { screenshotPeek = value }
-        })
-    }
-
     private func createTask() {
-        guard isHomeSurfaceVisible, screenshotPeek == nil, !isWeeklyReviewMenuPresented,
+        guard isHomeSurfaceVisible, screenshotPeek == nil, !isCompletionMenuPresented,
               !appContext.homeViewModel.isBatchSelecting else { return }
         HomeInteractionFeedback.selection()
         openComposer(displayedRootSurface.composer)
@@ -306,149 +315,6 @@ struct HomeRootContent: View {
         homeMascot.recordUserActivity()
     }
 
-    private var weeklyReviewMenuOverlay: some View {
-        GeometryReader { proxy in
-            let containerFrame = proxy.frame(in: .global)
-            let menuWidth = HomeWeeklyReviewMenuLayout.actionWidth(
-                containerWidth: proxy.size.width,
-                usesAccessibilityLayout: dynamicTypeSize.isAccessibilitySize
-            )
-            let menuOrigin = HomeWeeklyReviewMenuLayout.actionOrigin(
-                sourceFrame: weeklyReviewMenuSourceFrame,
-                containerFrame: containerFrame,
-                containerWidth: proxy.size.width,
-                actionWidth: menuWidth
-            )
-
-            ZStack(alignment: .topLeading) {
-                weeklyReviewMenuBackdrop
-
-                if weeklyReviewMenuSourceFrame != .zero {
-                    weeklyReviewSpeedDialActions
-                        .frame(width: menuWidth)
-                        .offset(x: menuOrigin.x, y: menuOrigin.y)
-                        .zIndex(1)
-                }
-            }
-        }
-        .allowsHitTesting(isWeeklyReviewMenuPresented)
-        .accessibilityHidden(!isWeeklyReviewMenuPresented)
-    }
-
-    private var weeklyReviewMenuBackdrop: some View {
-        Color(uiColor: .systemBackground)
-            .opacity(isWeeklyReviewMenuPresented ? weeklyReviewBackdropOpacity : 0)
-            .animation(weeklyReviewMenuAnimation, value: isWeeklyReviewMenuPresented)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                dismissWeeklyReviewMenu(restoresAccessibilityFocus: true)
-            }
-            .ignoresSafeArea()
-    }
-
-    private var weeklyReviewSpeedDialActions: some View {
-        VStack(alignment: .trailing, spacing: HomeWeeklyReviewMenuLayout.rowSpacing) {
-            weeklyReviewSpeedDialRow(
-                index: 0,
-                title: "本周已完成"
-            ) {
-                dismissWeeklyReviewMenu(restoresAccessibilityFocus: false)
-                HomeInteractionFeedback.selection()
-                Task {
-                    await appContext.homeViewModel.presentWeeklyCompletedSheet()
-                }
-            }
-            .accessibilityFocused($weeklyReviewMenuFocus, equals: .completed)
-
-            weeklyReviewSpeedDialRow(
-                index: 1,
-                title: "执行回顾"
-            ) {
-                dismissWeeklyReviewMenu(restoresAccessibilityFocus: false)
-                HomeInteractionFeedback.selection()
-                rootNavigationPath.append(AppRootRoute.executionReview)
-            }
-            .accessibilityFocused($weeklyReviewMenuFocus, equals: .executionReview)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("本周回顾菜单")
-    }
-
-    private func weeklyReviewSpeedDialRow(
-        index: Int,
-        title: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(AppTheme.typography.scaled(15, weight: .semibold, relativeTo: .body))
-                .foregroundStyle(AppTheme.colors.title)
-                .fontDesign(.rounded)
-                .lineLimit(1)
-                .frame(
-                    maxWidth: .infinity,
-                    minHeight: weeklyReviewMenuRowHeight,
-                    alignment: .trailing
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(HomeWeeklyReviewMenuRowButtonStyle(reduceMotion: reduceMotion))
-        .opacity(isWeeklyReviewMenuPresented ? 1 : 0)
-        .scaleEffect(
-            reduceMotion || isWeeklyReviewMenuPresented ? 1 : 0.42,
-            anchor: .trailing
-        )
-        .offset(
-            y: isWeeklyReviewMenuPresented
-                ? 0
-                : -CGFloat(index) * (weeklyReviewMenuRowHeight + HomeWeeklyReviewMenuLayout.rowSpacing)
-        )
-        .animation(weeklyReviewMenuItemAnimation, value: isWeeklyReviewMenuPresented)
-        .zIndex(Double(2 - index))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityHint("打开\(title)")
-    }
-
-    private var weeklyReviewMenuRowHeight: CGFloat {
-        dynamicTypeSize.isAccessibilitySize ? 56 : HomeWeeklyReviewMenuLayout.rowHeight
-    }
-
-    private var weeklyReviewBackgroundBlurRadius: CGFloat {
-        guard reduceMotion == false, reduceTransparency == false else { return 0 }
-        return isWeeklyReviewMenuPresented ? 3 : 0
-    }
-
-    private var weeklyReviewBackdropOpacity: Double {
-        if reduceTransparency {
-            return 0.86
-        }
-        if reduceMotion {
-            return 0.18
-        }
-        return 0.12
-    }
-
-    private var weeklyReviewMenuItemAnimation: Animation {
-        reduceMotion
-            ? .easeInOut(duration: 0.14)
-            : .smooth(duration: 0.27, extraBounce: 0)
-    }
-
-    private var weeklyReviewMenuAnimation: Animation {
-        reduceMotion
-            ? .easeInOut(duration: 0.14)
-            : .smooth(duration: 0.22, extraBounce: 0)
-    }
-
-    private func dismissWeeklyReviewMenu(restoresAccessibilityFocus: Bool) {
-        guard isWeeklyReviewMenuPresented else { return }
-        isWeeklyReviewMenuPresented = false
-        if restoresAccessibilityFocus {
-            weeklyReviewMenuFocus = .trigger
-        }
-    }
-
     // MARK: - Navigation toolbars
 
     @ToolbarContentBuilder
@@ -464,22 +330,33 @@ struct HomeRootContent: View {
                 .disabled(appContext.homeViewModel.isBatchProcessing)
                 .accessibilityIdentifier("together.batch-snooze.cancel")
             } else {
-                Button("设置", systemImage: "gearshape") {
-                    guard screenshotPeek == nil else { return }
+                Button {
+                    if isCompletionMenuPresented {
+                        // Let the menu finish its reverse morph before releasing the home controls.
+                        completionMenuDismissRevision &+= 1
+                        return
+                    }
+                    guard isHomeSurfaceVisible, screenshotPeek == nil else { return }
                     HomeInteractionFeedback.selection()
-                    openProfile(router: router)
+                    invalidateUpdateAttention()
+                    router.isProfilePresented = true
+                } label: {
+                    HomeActionIcon.settings
                 }
-                .labelStyle(.iconOnly)
+                .accessibilityLabel("设置")
                 .accessibilityIdentifier("together.home.settings")
                 .opacity(hidden ? 0 : 1)
                 .disabled(hidden)
-                .accessibilityHidden(hidden)
+                .accessibilityHidden(hidden || isCompletionMenuPresented)
             }
         }
         .sharedBackgroundVisibility(hidden ? .hidden : .automatic)
 
-        HomeToolbarTitle(title: surface.tabTitle, subtitle: surface == .screenshots ? screenshotSummary : nil,
-                         mascot: mascotSession, hidden: hidden)
+        let item = galleryItem
+        let heading = item?.heading
+        HomeToolbarTitle(title: heading?.title ?? surface.tabTitle,
+                         subtitle: item.flatMap { heading?.subtitle(index: $0.currentIndex, count: $0.ids.count) },
+                         mascot: mascotSession, hidden: hidden || item?.zoomed == true)
     }
 
     @ToolbarContentBuilder
@@ -541,17 +418,8 @@ struct HomeRootContent: View {
 
     // MARK: - Surface routing
 
-    private func openProfile(router: AppRouter) {
-        guard router.isProfilePresented == false else { return }
-        router.isProfilePresented = true
-    }
-
     private func openTaskDetail(_ route: TaskDetailRoute) {
-        guard rootNavigationPath.isEmpty,
-              taskCreationDestination == nil,
-              activeTaskDetailPresentation == nil,
-              !mascotSession.isEditing
-        else { return }
+        guard isHomeSurfaceVisible, !mascotSession.isEditing else { return }
 
         let didPrepare: Bool
         switch route {
@@ -601,12 +469,6 @@ struct HomeRootContent: View {
         _ presentation: TaskDetailPresentation
     ) {
         guard ownsTaskDetailDraft(for: presentation) else { return }
-        releaseTaskDetailPresentation(presentation)
-    }
-
-    @MainActor
-    private func releaseTaskDetailPresentation(_ presentation: TaskDetailPresentation) {
-        guard ownsTaskDetailDraft(for: presentation) else { return }
 
         switch presentation.route {
         case .todo:
@@ -645,7 +507,7 @@ struct HomeRootContent: View {
     }
 
     private func presentPendingUpdateFeedback() {
-        guard homeMascotContext.isVisible, galleryItem == nil else { return }
+        guard homeMascotContext.isVisible, galleryItem == nil, !isCompletionMenuPresented else { return }
         let todoFeedback = appContext.homeViewModel.consumeUpdateFeedback()
         let periodicFeedback = appContext.routinesViewModel.consumeUpdateFeedback()
         guard let feedback = displayedRootSurface == .routines ? periodicFeedback : todoFeedback else { return }

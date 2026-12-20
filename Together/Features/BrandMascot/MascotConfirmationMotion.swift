@@ -83,3 +83,34 @@ nonisolated enum MascotConfirmationMotion {
         CGPoint(x: a.x + (b.x - a.x) * progress, y: a.y + (b.y - a.y) * progress)
     }
 }
+
+/// Match the tab pose's six cubic segments per eye, so Core Animation can
+/// interpolate both outlines directly into the existing 40pt neutral pose.
+nonisolated enum MascotLaunchGaze {
+    static func forwardEyes() -> CGPath {
+        let path = CGMutablePath()
+        let idle = MascotConfirmationMotion.idle
+        for axis in [idle.main, idle.secondary] {
+            guard let top = axis.first, let bottom = axis.last else { continue }
+            let r: CGFloat = 1.6
+            let k = r * 0.55228475
+            let x = top.x, y = top.y, z = bottom.y
+            let third = (z - y) / 3
+            path.move(to: CGPoint(x: x, y: y - r))
+            path.addCurve(to: CGPoint(x: x + r, y: y),
+                          control1: CGPoint(x: x + k, y: y - r), control2: CGPoint(x: x + r, y: y - k))
+            path.addCurve(to: CGPoint(x: x + r, y: z),
+                          control1: CGPoint(x: x + r, y: y + third), control2: CGPoint(x: x + r, y: z - third))
+            path.addCurve(to: CGPoint(x: x, y: z + r),
+                          control1: CGPoint(x: x + r, y: z + k), control2: CGPoint(x: x + k, y: z + r))
+            path.addCurve(to: CGPoint(x: x - r, y: z),
+                          control1: CGPoint(x: x - k, y: z + r), control2: CGPoint(x: x - r, y: z + k))
+            path.addCurve(to: CGPoint(x: x - r, y: y),
+                          control1: CGPoint(x: x - r, y: z - third), control2: CGPoint(x: x - r, y: y + third))
+            path.addCurve(to: CGPoint(x: x, y: y - r),
+                          control1: CGPoint(x: x - r, y: y - k), control2: CGPoint(x: x - k, y: y - r))
+            path.closeSubpath()
+        }
+        return path
+    }
+}

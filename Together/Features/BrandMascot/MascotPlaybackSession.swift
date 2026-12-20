@@ -109,6 +109,7 @@ final class MascotPlaybackSession {
 
     func staticAssetName(for surface: MascotSurface) -> String {
         switch surface {
+        case .launch: return "MascotIdle"
         case .editor: return "MascotHolding"
         case .home:
             let context = homeContext
@@ -157,6 +158,10 @@ final class MascotPlaybackSession {
             guard let self, self.noticeID == request.id else { return }
             self.visual.dismissNotice(id: request.id)
         }
+    }
+
+    func departLaunch() {
+        visual.departLaunch()
     }
 
     func register(_ anchor: MascotAnchorView) {

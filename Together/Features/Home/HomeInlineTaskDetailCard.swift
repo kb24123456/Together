@@ -460,6 +460,8 @@ struct HomeTaskAttributeFooter: View {
     @Bindable var viewModel: HomeViewModel
     let isExpanded: Bool
     let allowsZoomTransition: Bool
+    let draft: TaskDraft
+    var onQuickChange: ((TodoQuickChange) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var attributeTransition
@@ -473,7 +475,7 @@ struct HomeTaskAttributeFooter: View {
         expandedControls
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .allowsHitTesting(isExpanded)
-            .sheet(item: $schedulePresentation, onDismiss: triggerScheduleIconEffects) { presentation in
+            .sheet(item: $schedulePresentation, onDismiss: finishScheduleSelection) { presentation in
                 Group {
                     if presentation.transitionSource == .time {
                         TaskTimePickerSheet(
@@ -499,6 +501,8 @@ struct HomeTaskAttributeFooter: View {
 
     private func updateScheduleDraft(_ draft: ExistingTaskScheduleDraft) {
         latestScheduleDraft = draft
+        // Keep picker changes local to a timeline row until the sheet closes.
+        guard onQuickChange == nil else { return }
         viewModel.updateDraftSchedule(
             date: draft.selectedDate,
             time: draft.selectedTime,
@@ -507,20 +511,35 @@ struct HomeTaskAttributeFooter: View {
     }
 
     private var expandedControls: some View {
-        TaskAttributeAdaptiveRail {
-            attributeControls(fillsAvailableWidth: false)
+        Group {
+            if onQuickChange != nil {
+                // Keep both toggles reachable even with a long reminder or a narrow screen.
+                HStack(spacing: AppTheme.hierarchy.spacing.inline) {
+                    TaskAttributeToolbarRail { scheduleControls }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: TaskAttributeToolbarMetrics.horizontalSpacing) {
+                        toggleControls
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                .padding(.trailing, -5) // Align the 34pt mark, keeping its full 44pt hit area.
+            } else {
+                TaskAttributeAdaptiveRail {
+                    scheduleControls
+                    toggleControls
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, HomeInlineTaskLayoutMetrics.expandedAttributeLeadingInset)
     }
 
     @ViewBuilder
-    private func attributeControls(fillsAvailableWidth: Bool) -> some View {
+    private var scheduleControls: some View {
         attributeButton(
             title: dateTitle,
             systemImage: "calendar",
-            isConfigured: viewModel.inlineDetailDraft?.dueAt != nil,
-            fillsAvailableWidth: fillsAvailableWidth,
+            isConfigured: draft.dueAt != nil,
             transitionSource: .date
         ) {
             openSchedule(from: .date)
@@ -528,44 +547,48 @@ struct HomeTaskAttributeFooter: View {
         attributeButton(
             title: timeTitle,
             systemImage: "clock",
-            isConfigured: viewModel.inlineDetailDraft?.hasExplicitTime == true,
-            fillsAvailableWidth: fillsAvailableWidth,
+            isConfigured: draft.hasExplicitTime,
             transitionSource: .time,
             iconEffect: .rotate,
             iconEffectTrigger: timeIconEffectTrigger
         ) {
             openSchedule(from: .time)
         }
-        .taskAttributeClearMenu("清除时间", isEnabled: viewModel.inlineDetailDraft?.hasExplicitTime == true) {
-            viewModel.clearDraftDueTime()
+        .taskAttributeClearMenu("清除时间", isEnabled: draft.hasExplicitTime) {
+            if let onQuickChange { onQuickChange(.clearTime) }
+            else { viewModel.clearDraftDueTime() }
         }
 
         attributeButton(
             title: reminderTitle,
             systemImage: "bell",
-            isConfigured: viewModel.inlineDetailDraft?.remindAt != nil,
-            fillsAvailableWidth: fillsAvailableWidth,
+            isConfigured: draft.remindAt != nil,
             transitionSource: .reminder,
             iconEffect: .wiggle,
             iconEffectTrigger: reminderIconEffectTrigger
         ) {
             openSchedule(from: .reminder)
         }
-        .taskAttributeClearMenu("清除提醒", isEnabled: viewModel.inlineDetailDraft?.remindAt != nil) {
-            viewModel.updateDraftReminder(nil)
+        .taskAttributeClearMenu("清除提醒", isEnabled: draft.remindAt != nil) {
+            if let onQuickChange { onQuickChange(.clearReminder) }
+            else { viewModel.updateDraftReminder(nil) }
         }
+    }
 
+    @ViewBuilder
+    private var toggleControls: some View {
         Button {
             HomeInteractionFeedback.selection()
-            viewModel.updateDraftUrgent(!(viewModel.inlineDetailDraft?.isUrgent ?? false))
+            if let onQuickChange { onQuickChange(.urgent(!draft.isUrgent)) }
+            else { viewModel.updateDraftUrgent(!draft.isUrgent) }
         } label: {
             TaskAttributeLabel(
-                icon: viewModel.inlineDetailDraft?.isUrgent == true ? "flag.fill" : "flag",
+                icon: draft.isUrgent ? "flag.fill" : "flag",
                 title: "",
-                isConfigured: viewModel.inlineDetailDraft?.isUrgent == true,
-                tint: viewModel.inlineDetailDraft?.isUrgent == true ? AppTheme.colors.coral : nil,
+                isConfigured: draft.isUrgent,
+                tint: draft.isUrgent ? AppTheme.colors.coral : nil,
                 isCircular: true,
-                alignsToCardCorner: true,
+                alignsToCardCorner: onQuickChange == nil,
                 isFocusForeground: true,
                 usesLightweightBackground: true,
                 iconEffect: .replace
@@ -573,7 +596,7 @@ struct HomeTaskAttributeFooter: View {
         }
         .buttonStyle(TaskMorphAttributeButtonStyle())
         .accessibilityLabel("紧急")
-        .accessibilityValue(viewModel.inlineDetailDraft?.isUrgent == true ? "已开启" : "已关闭")
+        .accessibilityValue(draft.isUrgent ? "已开启" : "已关闭")
 
         if canShowFollowButton {
             Button {
@@ -585,7 +608,7 @@ struct HomeTaskAttributeFooter: View {
                     isConfigured: isFollowed,
                     usesFollowMascot: true,
                     isCircular: true,
-                    alignsToCardCorner: true,
+                    alignsToCardCorner: onQuickChange == nil,
                     isFocusForeground: true,
                     usesLightweightBackground: true
                 )
@@ -611,7 +634,6 @@ struct HomeTaskAttributeFooter: View {
         title: String,
         systemImage: String,
         isConfigured: Bool,
-        fillsAvailableWidth: Bool,
         transitionSource: TaskAttributeEditorTransitionSource,
         iconEffect: TaskAttributeIconEffect = .none,
         iconEffectTrigger: Int = 0,
@@ -626,10 +648,9 @@ struct HomeTaskAttributeFooter: View {
                 title: title,
                 isConfigured: isConfigured,
                 usesContinuousCapsule: true,
-                alignsToCardCorner: true,
+                alignsToCardCorner: onQuickChange == nil,
                 horizontalPadding: 8,
                 isFocusForeground: true,
-                fillsAvailableWidth: fillsAvailableWidth,
                 usesLightweightBackground: true,
                 animatesTitleChanges: true,
                 iconEffect: iconEffect,
@@ -638,26 +659,24 @@ struct HomeTaskAttributeFooter: View {
                 transitionNamespace: attributeTransition
             )
         }
-        .frame(maxWidth: fillsAvailableWidth ? .infinity : nil)
         .buttonStyle(TaskMorphAttributeButtonStyle())
     }
 
     private var dateTitle: String {
-        guard let date = viewModel.inlineDetailDraft?.dueAt else { return "日期" }
+        guard let date = draft.dueAt else { return "日期" }
         if Calendar.current.isDateInToday(date) { return "今天" }
         return date.formatted(.dateTime.month().day())
     }
 
     private var timeTitle: String {
-        guard viewModel.inlineDetailDraft?.hasExplicitTime == true,
-              let date = viewModel.inlineDetailDraft?.dueAt
+        guard draft.hasExplicitTime,
+              let date = draft.dueAt
         else { return "时间" }
         return date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
     }
 
     private var reminderTitle: String {
-        guard let draft = viewModel.inlineDetailDraft,
-              let remindAt = draft.remindAt
+        guard let remindAt = draft.remindAt
         else { return "提醒" }
         return TaskSharedAttributeText.reminderLead(
             dueAt: draft.dueAt,
@@ -668,11 +687,10 @@ struct HomeTaskAttributeFooter: View {
     }
 
     private func openSchedule(from transitionSource: TaskAttributeEditorTransitionSource) {
-        let draft = viewModel.inlineDetailDraft
         let presentation = ExistingTaskScheduleEditorPresentation(
-            dueAt: draft?.dueAt,
-            hasExplicitTime: draft?.hasExplicitTime ?? false,
-            remindAt: draft?.remindAt,
+            dueAt: draft.dueAt,
+            hasExplicitTime: draft.hasExplicitTime,
+            remindAt: draft.remindAt,
             fallbackDate: viewModel.selectedDate,
             transitionSource: transitionSource,
             allowsZoomTransition: allowsZoomTransition
@@ -682,13 +700,18 @@ struct HomeTaskAttributeFooter: View {
         schedulePresentation = presentation
     }
 
-    private func triggerScheduleIconEffects() {
+    private func finishScheduleSelection() {
         guard let initialScheduleDraft, let latestScheduleDraft else {
             self.initialScheduleDraft = nil
             self.latestScheduleDraft = nil
             return
         }
 
+        if initialScheduleDraft != latestScheduleDraft {
+            onQuickChange?(.schedule(date: latestScheduleDraft.selectedDate,
+                                     time: latestScheduleDraft.selectedTime,
+                                     reminderOffset: latestScheduleDraft.reminderOffset))
+        }
         if initialScheduleDraft.selectedTime != latestScheduleDraft.selectedTime {
             timeIconEffectTrigger += 1
         }

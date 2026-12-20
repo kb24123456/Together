@@ -8,6 +8,7 @@ struct TogetherApp: App {
     @State private var notificationDelegate = AppNotificationDelegate()
     @State private var appBootstrapper: AppBootstrapper
     @State private var pendingDeepLinkURL: URL?
+    @State private var mascotSession = MascotPlaybackSession()
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -27,11 +28,11 @@ struct TogetherApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Group {
+            ZStack {
                 switch appBootstrapper.phase {
                 case .ready:
                     if let appContext = appBootstrapper.appContext {
-                        AppRootView()
+                        AppRootView(mascotSession: mascotSession)
                             .environment(appContext)
                             .environment(\.isScreenshotEditorPresented, screenshotCaptureBinding.wrappedValue != nil)
                             .overlay {
@@ -81,7 +82,7 @@ struct TogetherApp: App {
                         onUseLocally: nil
                     )
                 case .idle, .bootstrapping:
-                    AppLaunchView()
+                    AppTheme.colors.background.ignoresSafeArea()
                 case .persistenceFailed(let failure):
                     AppPersistenceFailureView(
                         failure: failure,
@@ -93,6 +94,12 @@ struct TogetherApp: App {
                     )
                 }
             }
+            .modifier(AppLaunchPresentation(
+                session: mascotSession, phase: appBootstrapper.phase,
+                isCovered: appBootstrapper.appContext?.sessionStore.isAppLocked == true
+                    || screenshotCaptureBinding.wrappedValue != nil
+            ))
+            .preferredColorScheme(appBootstrapper.appContext?.appearanceManager.resolvedColorScheme)
             .fullScreenCover(item: screenshotCaptureBinding) { capture in
                 if let appContext = appBootstrapper.appContext {
                     ScreenshotCaptureView(capture: capture, saveScreenshot: appContext.saveCapturedScreenshot) {
@@ -109,7 +116,6 @@ struct TogetherApp: App {
                 }
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
-            .animation(.easeInOut(duration: 0.30), value: appBootstrapper.phase)
                 .task {
                     StartupTrace.mark("TogetherApp.root.task.start")
                     UNUserNotificationCenter.current().delegate = notificationDelegate

@@ -11,7 +11,8 @@ extension RootSurface {
 }
 
 struct HomeTabBarLayout {
-    static let diameter: CGFloat = 62
+    static let hitDiameter: CGFloat = 62
+    static let addButtonDiameter: CGFloat = 48
     static let spacing: CGFloat = 12
 
     let tabWidth: CGFloat
@@ -20,11 +21,11 @@ struct HomeTabBarLayout {
     init(width: CGFloat, bottomSafeArea: CGFloat, cornerRadius: CGFloat, compactHeight: Bool) {
         // safeAreaBar already reserves the bottom inset. Align the add button
         // with the corner without entering the home gesture area.
-        let available = width - Self.diameter - Self.spacing
+        let available = width - Self.hitDiameter - Self.spacing
         let minimumMargin: CGFloat = 20
         let maxMargin = max(0, (available - 3 * 44) / 2)
         let margin = compactHeight ? minimumMargin
-            : min(maxMargin, max(minimumMargin, bottomSafeArea, cornerRadius - Self.diameter / 2))
+            : min(maxMargin, max(minimumMargin, bottomSafeArea, cornerRadius - Self.hitDiameter / 2))
         let widthForTabs = max(0, available - 2 * margin)
         tabWidth = compactHeight ? min(276, widthForTabs) : widthForTabs
         bottomPadding = max(0, margin - bottomSafeArea)
@@ -114,7 +115,7 @@ struct HomeTabBar: View {
                 icon(surface)
             }
         }
-        .frame(width: layout.tabWidth, height: HomeTabBarLayout.diameter)
+        .frame(width: layout.tabWidth, height: HomeTabBarLayout.hitDiameter)
         .background {
             if !reduceMotion {
                 HomeTabIndicator(position: position, itemWidth: layout.itemWidth)
@@ -162,7 +163,7 @@ struct HomeTabBar: View {
         return HomeTabIcon(surface: surface, active: active, activation: activations[surface, default: 0])
             .scaleEffect(min(30, max(20, iconSize)) / 24)
             .foregroundStyle(active ? Color.primary : Color.secondary)
-            .frame(width: layout.itemWidth, height: HomeTabBarLayout.diameter)
+            .frame(width: layout.itemWidth, height: HomeTabBarLayout.hitDiameter)
             .background {
                 if reduceMotion {
                     Capsule()
@@ -193,7 +194,7 @@ struct HomeTabBar: View {
             .onChanged { value in touch = updatedTouch(value) }
             .onEnded { value in
                 let final = updatedTouch(value)
-                let bounds = CGRect(x: 0, y: 0, width: layout.tabWidth, height: HomeTabBarLayout.diameter)
+                let bounds = CGRect(x: 0, y: 0, width: layout.tabWidth, height: HomeTabBarLayout.hitDiameter)
                 touch = nil
                 if let target = final.destination(selection: selection, insideBar: bounds.contains(value.location)) {
                     activate(target)

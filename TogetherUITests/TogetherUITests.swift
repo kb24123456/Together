@@ -66,6 +66,226 @@ final class TogetherUITests: XCTestCase {
     }
 
     @MainActor
+    func testTodoExpandsInlineWithoutShowingKeyboard() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let tabs = app.descendants(matching: .any)["together.home.tabs"]
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10))
+        tabs.buttons["待办"].tap()
+        let source = app.buttons.matching(NSPredicate(format: "label == %@", "展开任务")).firstMatch
+        try XCTSkipUnless(source.wait(for: \.isHittable, toEqual: true, timeout: 5), "需要可见的未完成待办")
+        let edit = app.buttons["together.todo.edit"]
+        let title = app.descendants(matching: .any)["together.task-detail.title"]
+        source.tap()
+        XCTAssertTrue(edit.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        XCTAssertFalse(title.exists)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        XCTAssertTrue(app.buttons["together.home.settings"].isHittable)
+        XCTAssertTrue(tabs.buttons["待办"].isHittable)
+        XCTAssertTrue(app.buttons["紧急"].exists)
+        app.buttons["收起任务"].tap()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 3))
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+    }
+
+    @MainActor
+    func testLowestVisibleTodoRevealsActionsAboveTabs() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let tabs = app.descendants(matching: .any)["together.home.tabs"]
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10))
+        tabs.buttons["待办"].tap()
+        let rows = app.buttons.matching(NSPredicate(format: "label == %@", "展开任务"))
+        try XCTSkipUnless(rows.firstMatch.waitForExistence(timeout: 5), "需要未完成待办")
+        let bottom = tabs.frame.minY
+        let visible = rows.allElementsBoundByIndex.filter { $0.isHittable && $0.frame.midY < bottom }
+        guard let lowest = visible.max(by: { $0.frame.midY < $1.frame.midY }),
+              lowest.frame.maxY > bottom - 120 else { throw XCTSkip("需要底栏附近的待办") }
+        lowest.tap()
+
+        let urgent = app.buttons["紧急"]
+        XCTAssertTrue(urgent.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        let follow = app.buttons.matching(NSPredicate(format: "label IN %@", ["关注任务", "已关注"])).firstMatch
+        XCTAssertTrue(follow.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        // A hittable control can still be almost white under the bar's gradient.
+        let clearEdge = bottom - (app.frame.height > app.frame.width ? 48 : 32)
+        let aboveGradient = NSPredicate { element, _ in
+            guard let button = element as? XCUIElement else { return false }
+            return button.isHittable && button.frame.maxY < clearEdge
+        }
+        wait(for: [urgent, follow].map {
+            XCTNSPredicateExpectation(predicate: aboveGradient, object: $0)
+        }, timeout: 3)
+        XCTAssertLessThan(urgent.frame.midX, follow.frame.midX)
+        XCTAssertLessThan(app.frame.maxX - follow.frame.maxX, 32)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+    }
+
+    @MainActor
+    func testFirstTapOnAnotherTaskOnlyClosesOpenRow() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let rows = app.buttons.matching(NSPredicate(format: "label == %@", "展开任务"))
+        try XCTSkipUnless(rows.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 10), "需要未完成待办")
+        try XCTSkipUnless(rows.count >= 2, "需要至少两条待办")
+        rows.firstMatch.tap()
+        let edit = app.buttons["together.todo.edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 3))
+        let others = app.buttons.matching(identifier: "together.todo.dismiss")
+        guard let other = others.allElementsBoundByIndex.first(where: { $0.isHittable }) else {
+            throw XCTSkip("展开后需要另一条可见待办")
+        }
+        other.tap()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(others.firstMatch.waitForNonExistence(timeout: 3))
+        XCTAssertGreaterThanOrEqual(rows.count, 2)
+        rows.element(boundBy: 1).tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 3))
+    }
+
+    @MainActor
+    func testInlineUrgencyDoesNotReplaceEditorOrPromptOnCollapse() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let source = app.buttons.matching(NSPredicate(format: "label == %@", "展开任务")).firstMatch
+        try XCTSkipUnless(source.wait(for: \.isHittable, toEqual: true, timeout: 10), "需要可见的未完成待办")
+        source.tap()
+        let urgent = app.buttons["紧急"]
+        try XCTSkipUnless(urgent.wait(for: \.isHittable, toEqual: true, timeout: 3), "快捷属性栏需要在可见区域")
+        let initial = urgent.value as? String
+        let edit = app.buttons["together.todo.edit"]
+        XCTAssertEqual(edit.label, "编辑")
+        urgent.tap()
+        XCTAssertTrue(edit.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        XCTAssertNotEqual(urgent.value as? String, initial)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        XCTAssertFalse(app.buttons["together.todo.save"].exists)
+        urgent.tap()
+        XCTAssertEqual(urgent.value as? String, initial)
+        app.buttons["收起任务"].tap()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["放弃更改"].exists)
+    }
+
+    @MainActor
+    func testTodoEditCapsuleOpensFullEditorAndCancelReturnsToRow() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let source = app.buttons.matching(NSPredicate(format: "label == %@", "展开任务")).firstMatch
+        try XCTSkipUnless(source.wait(for: \.isHittable, toEqual: true, timeout: 10), "需要可见的未完成待办")
+        source.tap()
+        let edit = app.buttons["together.todo.edit"]
+        XCTAssertTrue(edit.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        edit.tap()
+        let title = app.descendants(matching: .any)["together.task-detail.title"]
+        XCTAssertTrue(title.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        XCTAssertTrue(app.navigationBars.buttons["确认"].exists)
+        app.navigationBars.buttons["取消"].tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(edit.wait(for: \.isHittable, toEqual: true, timeout: 3))
+    }
+
+    @MainActor
+    func testCompletionPagesAndReviewReturnToExpandedMenu() {
+        let app = XCUIApplication()
+        app.launch()
+        let tabs = app.descendants(matching: .any)["together.home.tabs"]
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10))
+        tabs.buttons["待办"].tap()
+        let trigger = app.buttons["together.completion.menu"]
+        XCTAssertTrue(trigger.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let source = trigger.frame
+        XCTAssertGreaterThanOrEqual(source.height, 44)
+        let date = app.descendants(matching: .any)["together.home.current-date"]
+        if date.exists, date.frame.height < 44 {
+            XCTAssertEqual(source.midY, date.frame.midY, accuracy: 3)
+            XCTAssertGreaterThan(source.minX, date.frame.maxX)
+        }
+        trigger.tap()
+
+        let review = app.buttons["together.completion.review"]
+        for (scope, title) in [("today", "今天已完成"), ("week", "本周已完成")] {
+            let action = app.buttons["together.completion.\(scope)"]
+            XCTAssertTrue(action.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            let original = action.frame
+            action.tap()
+            let bar = app.navigationBars[title]
+            XCTAssertTrue(bar.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.descendants(matching: .any)["together.completion.page.\(scope)"].exists)
+            XCTAssertLessThan(bar.frame.minY, app.frame.height * 0.25)
+            bar.buttons.firstMatch.tap()
+            XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(action.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertEqual(action.frame.midX, original.midX, accuracy: 2)
+            XCTAssertEqual(action.frame.midY, original.midY, accuracy: 2)
+        }
+        review.tap()
+        let heading = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "执行回顾")).firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(review.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.68)).tap()
+        XCTAssertTrue(trigger.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(trigger.frame.maxX, source.maxX, accuracy: 2)
+        XCTAssertEqual(trigger.frame.midY, source.midY, accuracy: 2)
+
+        // The same trigger must still own the full touch target after the return and collapse.
+        XCTAssertGreaterThanOrEqual(trigger.frame.height, 44)
+        trigger.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        XCTAssertTrue(review.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.68)).tap()
+        XCTAssertTrue(trigger.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    @MainActor
+    func testCompletionMenuDragCancelsOutsideAndCommitsFinalRow() {
+        let app = XCUIApplication()
+        app.launch()
+        let tabs = app.descendants(matching: .any)["together.home.tabs"]
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10))
+        tabs.buttons["待办"].tap()
+        let trigger = app.buttons["together.completion.menu"]
+        XCTAssertTrue(trigger.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        trigger.tap()
+        let today = app.buttons["together.completion.today"]
+        let week = app.buttons["together.completion.week"]
+        XCTAssertTrue(today.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let start = today.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.72))
+        start.press(forDuration: 0.2, thenDragTo: outside)
+        XCTAssertTrue(week.isHittable)
+        XCTAssertFalse(app.navigationBars["今天已完成"].exists)
+        start.press(forDuration: 0.2, thenDragTo: week.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+        XCTAssertTrue(app.navigationBars["本周已完成"].waitForExistence(timeout: 5))
+        app.navigationBars["本周已完成"].buttons.firstMatch.tap()
+        XCTAssertTrue(today.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    @MainActor
+    func testSettingsTapClosesCompletionMenuBeforeOpeningProfile() {
+        let app = XCUIApplication()
+        app.launch()
+        let tabs = app.descendants(matching: .any)["together.home.tabs"]
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10))
+        tabs.buttons["待办"].tap()
+        let settings = app.navigationBars.buttons["together.home.settings"]
+        XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let location = settings.frame
+        let trigger = app.buttons["together.completion.menu"]
+        XCTAssertTrue(trigger.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        trigger.tap()
+        let today = app.buttons["together.completion.today"]
+        XCTAssertTrue(today.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        // The modal menu owns accessibility focus, so use the physical toolbar location.
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: location.midX, dy: location.midY)).tap()
+        XCTAssertTrue(trigger.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.navigationBars.buttons["together.settings.close"].exists)
+        settings.tap()
+        XCTAssertTrue(app.navigationBars.buttons["together.settings.close"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testSettingsOpensFromLeadingButtonAndPreservesTab() {
         let app = XCUIApplication()
         app.launch()
@@ -82,23 +302,86 @@ final class TogetherUITests: XCTestCase {
             XCTAssertEqual(settings.label, "设置")
             XCTAssertLessThan(settings.frame.maxX, title.frame.midX)
             XCTAssertFalse(app.buttons["together.brand-mascot.profile"].exists)
+            XCTAssertTrue(subtitle.waitForNonExistence(timeout: 3))
             if name == "截图" {
-                XCTAssertTrue(subtitle.waitForExistence(timeout: 3))
-                XCTAssertTrue(subtitle.label.contains("项未完成"))
+                XCTAssertTrue(app.buttons["together.screenshots.pending"].waitForExistence(timeout: 3))
+                XCTAssertTrue(app.buttons["together.screenshots.completed"].exists)
                 XCTAssertFalse(app.navigationBars.buttons["筛选截图"].exists)
-            } else {
-                XCTAssertTrue(subtitle.waitForNonExistence(timeout: 3))
             }
             settings.tap()
-            XCTAssertTrue(app.staticTexts["任务记录"].waitForExistence(timeout: 5))
-            app.navigationBars.buttons.firstMatch.tap()
+            let close = app.navigationBars.buttons["together.settings.close"]
+            XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertTrue(app.staticTexts["提醒"].exists)
+            XCTAssertFalse(app.buttons["执行回顾"].exists)
+            XCTAssertFalse(app.buttons["together.home.settings"].exists)
+            close.tap()
             XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
             XCTAssertTrue(tab.isSelected)
         }
     }
 
     @MainActor
-    func testGalleryReturnsThroughTheHomeNavigationBar() throws {
+    func testExportStopsAtPrivacyConfirmation() {
+        let app = XCUIApplication()
+        app.launch()
+        let settings = app.navigationBars.buttons["together.home.settings"]
+        XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        settings.tap()
+        let data = app.buttons["together.settings.data"]
+        XCTAssertTrue(data.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !data.isHittable { app.swipeUp() }
+        data.tap()
+        let export = app.buttons["together.settings.export"]
+        XCTAssertTrue(export.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        export.tap()
+        let alert = app.alerts["导出任务数据？"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 3))
+        alert.buttons["取消"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(export.isHittable)
+    }
+
+    @MainActor
+    func testSettingsGuideShowsShortcutNamesAndReturns() {
+        let app = XCUIApplication()
+        app.launch()
+        let settings = app.navigationBars.buttons["together.home.settings"]
+        XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        settings.tap()
+        let guide = app.buttons["together.settings.guide"]
+        XCTAssertTrue(guide.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !guide.isHittable { app.swipeUp() }
+        guide.tap()
+        XCTAssertTrue(app.staticTexts["一二快速记"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["截屏记待办"].exists)
+        XCTAssertTrue(app.staticTexts["今日概览小组件"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(guide.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    @MainActor
+    func testSettingsOpensAllHistoryAndReturnsToSettings() {
+        let app = XCUIApplication()
+        app.launch()
+        let settings = app.navigationBars.buttons["together.home.settings"]
+        XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        settings.tap()
+        let history = app.buttons["together.settings.history"]
+        XCTAssertTrue(history.waitForExistence(timeout: 5))
+        if !history.isHittable { app.swipeUp() }
+        history.tap()
+        let filter = app.navigationBars.buttons["快捷筛选"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        XCTAssertEqual(filter.value as? String, "全部")
+        app.navigationBars.buttons.firstMatch.tap()
+        let close = app.navigationBars.buttons["together.settings.close"]
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        close.tap()
+        XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    @MainActor
+    func testGalleryPreviewClosesInPlaceWithoutPushingADetail() throws {
         let app = XCUIApplication()
         app.launch()
         let tabs = app.descendants(matching: .any)["together.home.tabs"]
@@ -110,14 +393,26 @@ final class TogetherUITests: XCTestCase {
         XCTAssertTrue(title.wait(for: \.label, toEqual: "截图", timeout: 3))
         let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "查看截图，")).firstMatch
         try XCTSkipUnless(tile.waitForExistence(timeout: 3), "需要带截图的待办")
-        XCTAssertTrue(subtitle.waitForExistence(timeout: 3))
-        let summary = subtitle.label
+        let caption = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "together.screenshots.caption.")).firstMatch
+        let checkbox = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "完成待办，")).firstMatch
+        XCTAssertTrue(caption.waitForExistence(timeout: 3))
+        XCTAssertTrue(checkbox.waitForExistence(timeout: 3))
+        XCTAssertGreaterThanOrEqual(caption.frame.minY, tile.frame.maxY - 1)
+        XCTAssertGreaterThanOrEqual(caption.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(checkbox.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(checkbox.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(checkbox.frame.minX, caption.frame.maxX - 1)
+        XCTAssertFalse(subtitle.exists)
+        let pending = app.buttons["together.screenshots.pending"]
+        XCTAssertTrue(pending.isSelected)
         let add = app.buttons["together.bottom-toolbar.add"]
         XCTAssertTrue(add.isHittable)
         let addFrame = add.frame
         tile.tap()
         XCTAssertTrue(tabs.waitForNonExistence(timeout: 3))
-        XCTAssertTrue(app.descendants(matching: .any)["待办截图"].waitForExistence(timeout: 3))
+        let image = app.descendants(matching: .any)["待办截图"]
+        XCTAssertTrue(image.waitForExistence(timeout: 3))
+        XCTAssertTrue((image.value as? String)?.contains("加入") == true)
         XCTAssertFalse(app.toolbars.firstMatch.exists)
         let toggle = app.buttons.matching(NSPredicate(
             format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "完成待办，", "恢复待办，"
@@ -126,17 +421,13 @@ final class TogetherUITests: XCTestCase {
         XCTAssertFalse(app.buttons["together.screenshot.share"].exists)
         XCTAssertFalse(app.buttons["分享当前截图"].exists)
         XCTAssertFalse(add.exists)
-        let back = nav.buttons.firstMatch
-        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 3))
-        XCTAssertEqual(nav.count, 1)
-        XCTAssertFalse(nav.buttons["together.home.settings"].exists)
-        XCTAssertTrue(subtitle.label.contains("加入"))
-        XCTAssertEqual(title.frame.midX, app.frame.midX, accuracy: 3)
-        XCTAssertEqual(subtitle.frame.midX, title.frame.midX, accuracy: 3)
-        back.tap()
+        XCTAssertTrue(nav.buttons.allElementsBoundByIndex.allSatisfy { !$0.isHittable })
+        image.tap()
+        XCTAssertTrue(image.waitForNonExistence(timeout: 3))
         XCTAssertTrue(nav.buttons["together.home.settings"].wait(for: \.isHittable, toEqual: true, timeout: 3))
         XCTAssertTrue(title.wait(for: \.label, toEqual: "截图", timeout: 3))
-        XCTAssertTrue(subtitle.wait(for: \.label, toEqual: summary, timeout: 3))
+        XCTAssertTrue(subtitle.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(pending.wait(for: \.isSelected, toEqual: true, timeout: 3))
         XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 3))
         XCTAssertEqual(add.frame.midX, addFrame.midX, accuracy: 1)
         XCTAssertEqual(add.frame.midY, addFrame.midY, accuracy: 1)
@@ -145,6 +436,99 @@ final class TogetherUITests: XCTestCase {
         tile.press(forDuration: 0.8)
         XCTAssertTrue(app.buttons["删除待办和截图"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["分享截图"].exists)
+    }
+
+    @MainActor
+    func testScreenshotScopesSwitchInPlaceWithStableLabels() {
+        let app = XCUIApplication()
+        app.launch()
+        let tabs = app.descendants(matching: .any)["together.home.tabs"]
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10))
+        tabs.buttons["截图"].tap()
+        let pending = app.buttons["together.screenshots.pending"]
+        let completed = app.buttons["together.screenshots.completed"]
+        XCTAssertTrue(pending.wait(for: \.isSelected, toEqual: true, timeout: 3))
+        XCTAssertFalse(completed.isSelected)
+        XCTAssertEqual(pending.label, "待处理")
+        XCTAssertEqual(completed.label, "已完成")
+        let left = pending.frame, right = completed.frame
+        XCTAssertGreaterThanOrEqual(left.height, 44)
+        XCTAssertGreaterThanOrEqual(right.height, 44)
+        XCTAssertLessThanOrEqual(left.maxX, right.minX)
+        for target in [pending, completed, completed, pending, completed, pending] {
+            target.tap()
+            XCTAssertTrue(target.wait(for: \.isSelected, toEqual: true, timeout: 3))
+            XCTAssertNotEqual(pending.isSelected, completed.isSelected)
+            XCTAssertTrue(tabs.buttons["截图"].isHittable)
+            XCTAssertFalse(app.navigationBars.staticTexts["together.home.subtitle"].exists)
+            XCTAssertEqual(pending.frame.midX, left.midX, accuracy: 1)
+            XCTAssertEqual(completed.frame.midX, right.midX, accuracy: 1)
+        }
+    }
+
+    @MainActor
+    func testScreenshotScopesScrollAwayAndReturnWithGallery() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let tabs = app.descendants(matching: .any)["together.home.tabs"]
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10))
+        let screenshots = tabs.buttons["截图"]
+        screenshots.tap()
+        let completed = app.buttons["together.screenshots.completed"]
+        XCTAssertTrue(completed.waitForExistence(timeout: 3))
+        completed.tap()
+        XCTAssertTrue(completed.wait(for: \.isSelected, toEqual: true, timeout: 3))
+        let count = (completed.value as? String).flatMap { Int($0.filter(\.isNumber)) } ?? 0
+        try XCTSkipUnless(count >= 16, "需要足够的已完成截图使画布超出屏幕")
+        let originalFrame = completed.frame
+        app.swipeUp()
+        XCTAssertTrue(completed.wait(for: \.isHittable, toEqual: false, timeout: 3))
+        XCTAssertTrue(app.navigationBars.staticTexts["together.home.title"].isHittable)
+        screenshots.tap()
+        XCTAssertTrue(completed.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        XCTAssertTrue(completed.isSelected)
+        XCTAssertTrue(completed.wait(for: \.frame, toEqual: originalFrame, timeout: 3))
+    }
+
+    @MainActor
+    func testCompletedScreenshotReturnsToItsScope() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let tabs = app.descendants(matching: .any)["together.home.tabs"]
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10))
+        tabs.buttons["截图"].tap()
+        let completed = app.buttons["together.screenshots.completed"]
+        XCTAssertTrue(completed.waitForExistence(timeout: 3))
+        let restore = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "恢复待办，")).firstMatch
+        XCTAssertFalse(restore.exists)
+        completed.tap()
+        XCTAssertTrue(completed.wait(for: \.isSelected, toEqual: true, timeout: 3))
+        if app.staticTexts["暂无已完成截图"].exists {
+            throw XCTSkip("需要有已完成截图")
+        }
+        let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "查看截图，")).firstMatch
+        XCTAssertTrue(tile.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        let caption = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "together.screenshots.caption.")).firstMatch
+        XCTAssertTrue(caption.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        XCTAssertEqual(caption.value as? String, "已完成")
+        XCTAssertGreaterThanOrEqual(caption.frame.minY, tile.frame.maxY - 1)
+        XCTAssertEqual(caption.frame.width, tile.frame.width, accuracy: 1)
+        XCTAssertFalse(restore.exists)
+        caption.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.buttons["恢复为未完成"].waitForExistence(timeout: 3))
+        alert.buttons["关闭"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(tile.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        tile.tap()
+        let image = app.descendants(matching: .any)["待办截图"]
+        XCTAssertTrue(image.waitForExistence(timeout: 3))
+        image.tap()
+        XCTAssertTrue(completed.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        XCTAssertTrue(completed.isSelected)
+        app.buttons["together.screenshots.pending"].tap()
+        XCTAssertTrue(app.buttons["together.screenshots.pending"].wait(for: \.isSelected, toEqual: true, timeout: 3))
+        XCTAssertFalse(restore.exists)
     }
 
     @MainActor

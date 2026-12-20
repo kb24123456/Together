@@ -12,6 +12,8 @@ final class MascotVisualTransfer {
     var onNoticeActiveChange: ((Bool) -> Void)?
     var onNoticePresented: ((MascotNoticeRequest) -> Void)?
     private let overlay = UIView()
+    private var launchFace: MascotLaunchFace?
+    private var animatedArtwork = false
     private let noticeView = TaskUpdateNotice(frame: .zero)
     private var noticeState = MascotNoticeState()
     private var noticeAnimator: UIViewPropertyAnimator?
@@ -78,10 +80,11 @@ final class MascotVisualTransfer {
         self.playbackAllowed = playbackAllowed
         self.visible = visible
         artwork.riveView.rive = rive
-        artwork.riveView.isHidden = !animatedArtwork
-        artwork.imageView.isHidden = animatedArtwork
+        self.animatedArtwork = animatedArtwork
+        if themeChanged { launchFace?.configure(isDark: isDark) }
         artwork.imageView.image = UIImage(named: staticAsset)
-        artwork.isHidden = !visible
+        // The first inactive frame can already show the themed idle image.
+        artwork.isHidden = !visible && !(state.settledSurface == .launch && state.transition == nil)
         let stopsMotion = self.motionAllowed && !motionAllowed
         self.motionAllowed = motionAllowed
         if !visible { cancelNotice() }
@@ -113,6 +116,13 @@ final class MascotVisualTransfer {
     }
 
     func register(_ anchor: MascotAnchorView) {
+        if anchor.surface == .launch, state.transition == nil, state.settledSurface == .home {
+            state.settle(at: .launch)
+            let face = MascotLaunchFace(frame: MascotNoticeGeometry.body(in: artwork.bounds), isDark: isDark)
+            artwork.addSubview(face)
+            launchFace = face
+            updatePlayback()
+        }
         sequence += 1
         anchors[anchor.registrationID] = WeakAnchor(view: anchor, sequence: sequence)
         anchorChanged(anchor)
@@ -120,6 +130,14 @@ final class MascotVisualTransfer {
 
     func unregister(_ anchor: MascotAnchorView) {
         anchors.removeValue(forKey: anchor.registrationID)
+        if anchor.surface == .launch, state.settledSurface == .launch, state.transition == nil,
+           self.anchor(for: .launch) == nil {
+            // Recovery, app lock, background or reduced motion can skip the flight.
+            state.settle(at: .home)
+            artwork.isHidden = !visible
+            dock(at: .home)
+            return
+        }
         if anchor.surface == .home, self.anchor(for: .home) == nil { cancelNotice() }
         if artwork.superview === anchor, state.transition == nil {
             artwork.riveView.isPaused = true
@@ -149,6 +167,14 @@ final class MascotVisualTransfer {
         if state.transition == nil, anchor.surface == state.settledSurface {
             restFrames[anchor.surface] = anchor.convert(anchor.bounds, to: anchor.window)
             dock(at: anchor.surface)
+        } else if anchor.surface == .home, state.transition?.source == .launch,
+                  let animator = fallbackAnimator, animator.state == .active,
+                  anchor.window === overlay.window, self.anchor(for: .home) === anchor {
+            // A rotation or a late toolbar layout can move the destination in flight.
+            let target = anchor.convert(anchor.bounds, to: overlay)
+            if let previous = restFrames[.home], !targetMovedBeyondPixel(from: previous, to: target) { return }
+            restFrames[.home] = target
+            animator.addAnimations { [weak self] in self?.placeInOverlay(target) }
         } else if anchor.surface == state.transition?.destination {
             startEntranceIfReady()
         }
@@ -171,11 +197,21 @@ final class MascotVisualTransfer {
         startEntranceIfReady()
     }
 
+    func departLaunch() {
+        guard state.settledSurface == .launch, state.transition == nil,
+              motionAllowed, visible, UIView.areAnimationsEnabled,
+              let window = artwork.window, let home = anchor(for: .home),
+              home.window === window, !home.bounds.isEmpty else { return }
+        prepare(from: .launch, to: .home)
+        if let transition = state.transition { finish(id: transition.id, cancelled: false) }
+    }
+
     func prepare(from source: MascotSurface, to destination: MascotSurface) {
         cancelNotice()
         let previousID = state.transition?.id
         let transition = state.begin(from: source, to: destination)
         guard transition.id != previousID else { return }
+        if source != .launch { releaseLaunchFace() }
         nativeTransitionID = nil
         nativeCoordinatorID = nil
         freezePresentation()
@@ -416,16 +452,28 @@ final class MascotVisualTransfer {
             return
         }
 
-        // A returning or cancelled native transition can leave a small distance.
-        // Continue from the actual presentation rather than snapping to the dock.
+        // Launch travels the whole distance. Native returns may only have a
+        // small gap left. Both continue from the current presentation.
         let current = artwork.convert(artwork.bounds, to: overlay)
         let remaining = abs(current.midX - target.midX) + abs(current.midY - target.midY)
             + abs(current.width - target.width) + abs(current.height - target.height)
         if motionAllowed, visible, artwork.superview === overlay, remaining > 0.5 {
-            freezePresentation()
-            let animator = UIViewPropertyAnimator(duration: 0.34, dampingRatio: 1) { [weak self] in
-                self?.placeInOverlay(target)
+            let animator: UIViewPropertyAnimator
+            if transition.source == .launch {
+                // The artwork just changed parents. Its old presentation layer
+                // may still express position in the launch anchor's coordinates.
+                restFrames[.home] = target
+                animator = UIViewPropertyAnimator(
+                    duration: 0.52,
+                    controlPoint1: CGPoint(x: 0.32, y: 0),
+                    controlPoint2: CGPoint(x: 0.12, y: 1)
+                )
+                launchFace?.returnGaze(duration: animator.duration)
+            } else {
+                freezePresentation()
+                animator = UIViewPropertyAnimator(duration: 0.34, dampingRatio: 1)
             }
+            animator.addAnimations { [weak self] in self?.placeInOverlay(target) }
             fallbackAnimator = animator
             fallbackCompletion = (id, cancelled)
             animator.addCompletion { [weak self] _ in
@@ -433,6 +481,7 @@ final class MascotVisualTransfer {
                 self.fallbackAnimator = nil
                 self.fallbackCompletion = nil
                 _ = self.state.complete(id: id, cancelled: cancelled)
+                if transition.source == .launch { self.releaseLaunchFace(animated: true) }
                 self.dock(at: destination)
             }
             animator.startAnimation()
@@ -469,6 +518,7 @@ final class MascotVisualTransfer {
 
     private func dock(at surface: MascotSurface) {
         guard state.transition == nil else { return }
+        if surface != .launch { releaseLaunchFace() }
         guard noticeView.superview == nil else { return }
         let anchor = anchor(for: surface)
         let parent: UIView
@@ -725,9 +775,28 @@ final class MascotVisualTransfer {
         return presented
     }
 
+    private func releaseLaunchFace(animated: Bool = false) {
+        guard let face = launchFace else { return }
+        launchFace = nil
+        updatePlayback()
+        guard animated && motionAllowed && visible else {
+            face.removeFromSuperview()
+            return
+        }
+        // Allow the first live draw underneath the now forward-facing eyes.
+        UIView.animate(withDuration: 0.10, delay: 0.04, options: .curveEaseInOut) {
+            face.alpha = 0
+        } completion: { _ in
+            face.removeFromSuperview()
+        }
+    }
+
     private func updatePlayback() {
+        artwork.riveView.isHidden = launchFace != nil || !animatedArtwork
+        artwork.imageView.isHidden = launchFace != nil || animatedArtwork
         let coveredByConfirmation = noticeView.superview != nil && !artwork.confirmation.isHidden
-        artwork.riveView.isPaused = !(playbackAllowed && visible && artwork.window != nil && !coveredByConfirmation)
+        artwork.riveView.isPaused = launchFace != nil
+            || !(playbackAllowed && visible && artwork.window != nil && !coveredByConfirmation)
     }
 }
 

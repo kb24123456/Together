@@ -1,75 +1,122 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 
-/// Each block consumes consecutive images in capture order. Sizes describe the image only.
+/// Row indices refer to the same flat task order used for paging.
 nonisolated struct ScreenshotCanvas {
-    static let gap: CGFloat = 10
-    struct Block: Identifiable {
-        let id: Int
-        let sizes: [CGSize]
-        var stacked = false
-        var sideCaption = false
+    static let gap: CGFloat = 16
+    static let radius: CGFloat = 14
+    private static let wideAspect: CGFloat = 3
+
+    struct Day {
+        let items: [(id: UUID, aspect: CGFloat)]
+        var headerFits = true
     }
 
-    static func blocks(aspects: [CGFloat], width: CGFloat, minimum: CGFloat, caption: CGFloat) -> [Block] {
-        guard width > 0, minimum > 0 else { return [] }
-        let ratios = aspects.map { $0.isFinite && $0 > 0 ? min(3.8, max(0.45, $0)) : 1 }
-        var result: [Block] = []
-        var index = 0
-        while index < ratios.count {
-            let remaining = ratios.count - index
-            let first = ratios[index]
-            let pairWidth = width - gap
-            // Solve for the width that makes the portrait and the two captioned neighbors equally tall.
-            if remaining >= 3, first < 0.85, ratios[index + 1] >= 1, ratios[index + 2] >= 1,
-               pairWidth >= minimum * 2 {
-                let top = ratios[index + 1], bottom = ratios[index + 2]
-                let inverseSum = 1 / top + 1 / bottom
-                let ideal = (pairWidth / first - caption - gap) / (1 / first + inverseSum)
-                let right = min(pairWidth - minimum, max(minimum, ideal))
-                let left = pairWidth - right
-                let upper = max(64, right / top), lower = max(64, right / bottom)
-                let tall = upper + lower + caption + gap
-                if abs(left / first - tall) < tall * 0.3 {
-                    result.append(Block(id: index, sizes: [
-                        CGSize(width: left, height: tall), CGSize(width: right, height: upper),
-                        CGSize(width: right, height: lower)
-                    ], stacked: true))
-                    index += 3
+    struct Row: Identifiable, Equatable {
+        let id: UUID
+        let secondID: UUID?
+        let start: Int
+        let size: CGSize
+        let header: Int?
+        let pairedDays: Bool
+
+        var indices: Range<Int> { start..<(start + (secondID == nil ? 1 : 2)) }
+        func contains(_ taskID: UUID) -> Bool { id == taskID || secondID == taskID }
+    }
+
+    /// The index thumbnail is saved upright. Its header is enough to lay out offscreen rows.
+    static func aspect(of thumbnail: Data) -> CGFloat? {
+        guard let source = CGImageSourceCreateWithData(thumbnail as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, width > 0,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int, height > 0 else { return nil }
+        return CGFloat(width) / CGFloat(height)
+    }
+
+    /// Fit the whole crop, using at most one display pixel per decoded pixel.
+    static func fittedSize(pixels: CGSize, in slot: CGSize, displayScale: CGFloat) -> CGSize {
+        guard pixels.width > 0, pixels.height > 0, pixels.width.isFinite, pixels.height.isFinite,
+              slot.width > 0, slot.height > 0, displayScale > 0 else { return .zero }
+        let scale = min(1 / displayScale, slot.width / pixels.width, slot.height / pixels.height)
+        return CGSize(width: pixels.width * scale, height: pixels.height * scale)
+    }
+
+    static func rows(days: [Day], width: CGFloat, minimum: CGFloat) -> [Row] {
+        guard width.isFinite, width > 0, minimum > 0 else { return [] }
+        let column = (width - gap) / 2
+        let twoColumns = column >= minimum
+        func ratio(_ aspect: CGFloat) -> CGFloat {
+            aspect.isFinite && aspect > 0 ? aspect : 1
+        }
+        func height(_ aspect: CGFloat, spanning: Bool = false) -> CGFloat {
+            let available = spanning ? width : column
+            return max(48, min(spanning ? 218 : 198, (available / ratio(aspect)).rounded()))
+        }
+
+        var result: [Row] = []
+        var day = 0
+        var start = 0
+        while day < days.count {
+            let group = days[day]
+            // Only two complete, similarly sized one-image sections may share a row.
+            if twoColumns, group.items.count == 1, group.headerFits, day + 1 < days.count,
+               days[day + 1].items.count == 1, days[day + 1].headerFits {
+                let left = group.items[0], right = days[day + 1].items[0]
+                let a = height(left.aspect), b = height(right.aspect)
+                if ratio(left.aspect) < wideAspect, ratio(right.aspect) < wideAspect,
+                   min(a, b) >= max(a, b) * 0.8 {
+                    result.append(Row(id: left.id, secondID: right.id, start: start,
+                                      size: CGSize(width: column, height: max(a, b)),
+                                      header: day, pairedDays: true))
+                    day += 2
+                    start += 2
                     continue
                 }
             }
 
-            // Justify rows without forcing a wide crop into a narrow cell.
-            var sizes: [CGSize] = []
-            for count in [3, 2] where remaining >= count && width >= minimum * CGFloat(count) + gap * CGFloat(count - 1) {
-                let row = ratios[index..<(index + count)]
-                let available = width - gap * CGFloat(count - 1)
-                let height = available / row.reduce(0, +)
-                guard height >= minimum * 0.80,
-                      count < 3 || row.allSatisfy({ $0 <= 1.25 }),
-                      row.allSatisfy({ $0 * height >= minimum * 0.84 }) else { continue }
-                var space = available
-                for (offset, ratio) in row.enumerated() {
-                    let reserve = minimum * CGFloat(count - offset - 1)
-                    let cell = reserve == 0 ? space : min(space - reserve, max(minimum, ratio * height))
-                    sizes.append(CGSize(width: cell, height: min(height, 360)))
-                    space -= cell
+            var offset = 0
+            while offset < group.items.count {
+                let item = group.items[offset]
+                let spans = !twoColumns || ratio(item.aspect) >= wideAspect
+                let tileWidth = spans ? width : column
+                var tileHeight = height(item.aspect, spanning: spans)
+                var second: UUID?
+                if !spans, offset + 1 < group.items.count {
+                    let next = group.items[offset + 1]
+                    if ratio(next.aspect) < wideAspect {
+                        second = next.id
+                        tileHeight = max(tileHeight, height(next.aspect))
+                    }
                 }
-                break
+                result.append(Row(id: item.id, secondID: second, start: start + offset,
+                                  size: CGSize(width: tileWidth, height: tileHeight),
+                                  header: offset == 0 ? day : nil, pairedDays: false))
+                offset += second == nil ? 1 : 2
             }
-            if sizes.isEmpty, first < 0.85, width >= minimum * 2 + gap {
-                // A lone tall screenshot keeps its proportions with the task beside it.
-                let column = min(width - gap - minimum, width * 0.56, 390 * first)
-                result.append(Block(id: index, sizes: [CGSize(width: column, height: column / first)], sideCaption: true))
-                index += 1
-                continue
-            }
-            if sizes.isEmpty {
-                sizes = [CGSize(width: width, height: min(390, max(80, width / first)))]
-            }
-            result.append(Block(id: index, sizes: sizes))
-            index += sizes.count
+            day += 1
+            start += group.items.count
         }
         return result
+    }
+
+    /// A previously leading task may move to the right column or leave this scope.
+    static func anchor(for id: UUID, from previous: [Row], in rows: [Row]) -> UUID? {
+        if let match = rows.first(where: { $0.contains(id) }) { return match.id }
+        guard !rows.isEmpty, let index = previous.firstIndex(where: { $0.contains(id) }) else { return nil }
+        // The old row number is unreliable after multiple deletions or a change of scope.
+        var leading: [UUID: UUID] = [:]
+        for row in rows {
+            leading[row.id] = row.id
+            if let second = row.secondID { leading[second] = row.id }
+        }
+        func survivor(_ row: Row) -> UUID? {
+            leading[row.id] ?? row.secondID.flatMap { leading[$0] }
+        }
+        for distance in 0..<previous.count {
+            if index + distance < previous.count, let next = survivor(previous[index + distance]) { return next }
+            if distance > 0, index >= distance, let prior = survivor(previous[index - distance]) { return prior }
+        }
+        return nil
     }
 }

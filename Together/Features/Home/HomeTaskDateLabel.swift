@@ -29,8 +29,7 @@ enum HomeTaskDateLabel {
 
 enum CompletedTaskRange: Hashable, Sendable {
     case today
-    case workweekExcludingToday
-    case workweek
+    case week
     case month
     case all
 
@@ -40,29 +39,28 @@ enum CompletedTaskRange: Hashable, Sendable {
             let start = calendar.startOfDay(for: date)
             let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start
             return CompletedTaskRangeBounds(lowerBound: start, upperBound: end)
-        case .workweekExcludingToday:
-            let workweek = Self.workweekBounds(for: date, calendar: calendar)
-            let todayStart = calendar.startOfDay(for: date)
-            let upperBound = min(todayStart, workweek.upperBound ?? todayStart)
-            return CompletedTaskRangeBounds(lowerBound: workweek.lowerBound, upperBound: upperBound)
-        case .workweek:
-            return Self.workweekBounds(for: date, calendar: calendar)
-        case .month:
-            let interval = calendar.dateInterval(of: .month, for: date)
-                ?? DateInterval(start: calendar.startOfDay(for: date), duration: 86_400)
+        case .week, .month:
+            let component: Calendar.Component = self == .week ? .weekOfYear : .month
+            guard let interval = calendar.dateInterval(of: component, for: date) else {
+                return Self.today.bounds(for: date, calendar: calendar)
+            }
             return CompletedTaskRangeBounds(lowerBound: interval.start, upperBound: interval.end)
         case .all:
             return CompletedTaskRangeBounds(lowerBound: nil, upperBound: nil)
         }
     }
+}
 
-    private static func workweekBounds(for date: Date, calendar: Calendar) -> CompletedTaskRangeBounds {
-        let dayStart = calendar.startOfDay(for: date)
-        let weekday = calendar.component(.weekday, from: dayStart)
-        let daysSinceMonday = (weekday + 5) % 7
-        let monday = calendar.date(byAdding: .day, value: -daysSinceMonday, to: dayStart) ?? dayStart
-        let saturday = calendar.date(byAdding: .day, value: 5, to: monday) ?? monday
-        return CompletedTaskRangeBounds(lowerBound: monday, upperBound: saturday)
+enum HomeCompletionScope: String, Identifiable, CaseIterable {
+    case today, week
+
+    var id: Self { self }
+    var title: String { self == .today ? "今天已完成" : "本周已完成" }
+    var range: CompletedTaskRange { self == .today ? .today : .week }
+
+    func navigationSubtitle(menuCounts: [Self: Int], loadedCount: Int?) -> String {
+        guard let count = loadedCount ?? menuCounts[self] else { return "共 – 项" }
+        return "共 \(count) 项"
     }
 }
 

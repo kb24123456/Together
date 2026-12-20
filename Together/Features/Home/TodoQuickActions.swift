@@ -1,0 +1,119 @@
+import SwiftUI
+
+struct TodoDisclosureScrollBehavior: ScrollTargetBehavior {
+    let dateBarBottom: CGFloat
+    let bottomBarTop: CGFloat?
+    static let scrollReserve: CGFloat = 64
+    private static let gradientGap: CGFloat = 24
+
+    // Reserve the actual obscured area in the viewport too. A lazy stack may
+    // re-anchor to the viewport edge when its estimated content height changes.
+    func bottomPadding(viewportBottom: CGFloat?) -> CGFloat {
+        guard let viewportBottom, let bottomBarTop else { return Self.gradientGap }
+        return max(0, viewportBottom - bottomBarTop + Self.gradientGap)
+    }
+
+    // The parent TabView may pass on all, part or none of the bottom bar inset.
+    // Compare usable heights, so the gradient is counted exactly once.
+    func clearance(viewport: CGFloat) -> CGFloat {
+        guard let bottomBarTop, dateBarBottom > 0, bottomBarTop > dateBarBottom else { return 0 }
+        let room = max(44, bottomBarTop - dateBarBottom - Self.gradientGap)
+        return max(0, viewport - room)
+    }
+
+    func trailingSpace(viewport: CGFloat) -> CGFloat {
+        Self.scrollReserve + clearance(viewport: viewport)
+    }
+
+    func disclosureRect(_ row: CGRect, viewport: CGFloat) -> CGRect {
+        guard viewport > 0 else { return row }
+        let extra = clearance(viewport: viewport)
+        let height = min(viewport, row.height + extra)
+        return CGRect(x: row.minX, y: row.maxY + extra - height, width: row.width, height: height)
+    }
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        guard context.axes.contains(.vertical) else { return }
+        let height = context.containerSize.height
+        // A short list can bounce, but should not settle in its empty reserve.
+        if target.anchor == nil, target.rect.height == height,
+           context.contentSize.height <= height + Self.scrollReserve {
+            target.rect.origin.y = 0
+            return
+        }
+        // Only the explicit bottom-anchored disclosure uses the adjusted rect.
+        // Clearing the anchor keeps fully visible rows stationary.
+        guard target.anchor == .bottom else { return }
+        target.rect = disclosureRect(target.rect, viewport: height)
+        target.anchor = nil
+    }
+}
+
+struct TodoQuickActions: View {
+    let entry: HomeTimelineEntry
+    let draft: TaskDraft
+    let viewModel: HomeViewModel
+    let onChange: (TodoQuickChange) -> Void
+    @Environment(\.taskScreenshots) private var screenshots
+
+    var body: some View {
+        let note = TaskSharedIdentityContent.make(entry: entry).note
+        let hasAttachment = screenshots[entry.id]?.thumbnail != nil
+        VStack(alignment: .leading, spacing: 0) {
+            if hasAttachment {
+                TaskScreenshotButton(taskID: entry.itemID)
+                    .padding(.leading, HomeInlineTaskLayoutMetrics.taskTitleLeadingInset)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if note == nil && draft.subtasks.isEmpty {
+                TodoElapsedTime(createdAt: entry.createdAt)
+                    .padding(.leading, HomeInlineTaskLayoutMetrics.taskTitleLeadingInset)
+                    .padding(.bottom, AppTheme.hierarchy.spacing.inline)
+                    .accessibilityIdentifier("together.todo.created")
+            }
+            ForEach(draft.subtasks.enumerated(), id: \.element.id) { index, subtask in
+                TodoQuickSubtask(subtask: subtask) {
+                    onChange(.subtask(subtask.id, completed: !subtask.isCompleted))
+                }
+                .padding(.top, index == 0 ? AppTheme.hierarchy.spacing.inline : 0)
+            }
+
+            HomeTaskAttributeFooter(
+                entry: entry, viewModel: viewModel, isExpanded: true,
+                allowsZoomTransition: true, draft: draft, onQuickChange: onChange
+            )
+            .padding(.top, AppTheme.hierarchy.spacing.inline)
+        }
+    }
+}
+
+/// The text is deliberately read-only. Editing a title belongs to TaskDetailView.
+private struct TodoQuickSubtask: View {
+    let subtask: TaskSubtaskDraft
+    let toggle: () -> Void
+
+    var body: some View {
+        Button {
+            if subtask.isCompleted { HomeInteractionFeedback.selection() }
+            else { HomeInteractionFeedback.completion() }
+            toggle()
+        } label: {
+            HStack(spacing: AppTheme.spacing.sm) {
+                SubtaskCompletionMark(isCompleted: subtask.isCompleted)
+                    .frame(width: 20, height: 20)
+                    .frame(width: HomeInlineTaskLayoutMetrics.checkboxSize)
+                Text(subtask.title)
+                    .font(AppTheme.typography.scaled(15, weight: .medium, relativeTo: .body))
+                    .foregroundStyle(subtask.isCompleted ? AppTheme.colors.bodySecondary : AppTheme.colors.body)
+                    .strikethrough(subtask.isCompleted)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("子任务，\(subtask.title)")
+        .accessibilityValue(subtask.isCompleted ? "已完成" : "未完成")
+        .accessibilityHint(subtask.isCompleted ? "轻点恢复子任务" : "轻点完成子任务")
+    }
+}

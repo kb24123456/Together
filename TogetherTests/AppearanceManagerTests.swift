@@ -50,6 +50,26 @@ struct AppearanceManagerTests {
         #expect(AppearanceMode.dark.colorScheme == .dark)
     }
 
+    @Test func revealOnlyRunsWhenEffectiveAppearanceChanges() {
+        #expect(AppearanceMode.dark.revealTarget(current: .light, system: .light) == .dark)
+        #expect(AppearanceMode.light.revealTarget(current: .dark, system: .dark) == .light)
+        #expect(AppearanceMode.dark.revealTarget(current: .dark, system: .light) == nil)
+        #expect(AppearanceMode.system.revealTarget(current: .dark, system: .light) == .light)
+        #expect(AppearanceMode.system.revealTarget(current: .dark, system: .dark) == nil)
+        #expect(AppearanceMode.system.revealTarget(current: .light, system: nil) == nil)
+        #expect(AppearanceMode.light.revealTarget(current: nil, system: .dark) == nil)
+    }
+
+    @Test func appearanceRevealOriginTracksTheVisibleMenuInWindowCoordinates() {
+        let bounds = CGRect(x: 10, y: 20, width: 390, height: 850)
+        let menu = CGRect(x: 288, y: 610, width: 80, height: 44)
+        #expect(AppearanceReveal.origin(menu: menu, bounds: bounds) == CGPoint(x: 318, y: 612))
+        #expect(AppearanceReveal.origin(menu: menu.offsetBy(dx: 0, dy: -400), bounds: bounds)
+            == CGPoint(x: 318, y: 212))
+        #expect(AppearanceReveal.origin(menu: menu.offsetBy(dx: 0, dy: 400), bounds: bounds) == nil)
+        #expect(AppearanceReveal.origin(menu: .zero, bounds: bounds) == nil)
+    }
+
     @Test func modeDefaultsToSystemAndPersistsPerDevice() throws {
         let suiteName = "AppearanceManagerTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))

@@ -516,8 +516,14 @@ struct CompletedTaskRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: AppTheme.spacing.md) {
-            completedBadge
-                .frame(width: 40, height: 40)
+            Image(systemName: "checkmark")
+                .font(AppTheme.typography.sized(17, weight: .bold))
+                .foregroundStyle(AppTheme.colors.coral)
+                .offset(
+                    x: AppTheme.metrics.checkmarkVisualOffset.width,
+                    y: AppTheme.metrics.checkmarkVisualOffset.height
+                )
+                .frame(width: 24, height: 24)
 
             VStack(alignment: .leading, spacing: AppTheme.spacing.xs) {
                 HStack(alignment: .firstTextBaseline, spacing: AppTheme.spacing.md) {
@@ -557,21 +563,6 @@ struct CompletedTaskRow: View {
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.title) · \(trailingText)")
-    }
-
-    private var completedBadge: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(
-                    AppTheme.colors.body.opacity(0.24),
-                    style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [6, 6])
-                )
-
-            Image(systemName: "checkmark")
-                .font(AppTheme.typography.sized(15, weight: .bold))
-                .foregroundStyle(AppTheme.colors.body.opacity(0.42))
-        }
-        .padding(4)
     }
 }
 

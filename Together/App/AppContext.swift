@@ -101,6 +101,7 @@ final class AppContext {
             periodicTaskRepository: container.periodicTaskRepository,
             reminderScheduler: container.reminderScheduler,
             personalDataDeletionService: container.personalDataDeletionService,
+            taskDataExporter: container.modelContainer.map(TaskDataExporter.init(container:)),
             biometricAuthService: container.biometricAuthService
         )
         configureCallbacks()
@@ -272,7 +273,7 @@ final class AppContext {
         guard hasCompletedPostLaunchWork, hasEnteredBackgroundSinceLaunch else { return }
         hasEnteredBackgroundSinceLaunch = false
         await homeViewModel.reload(reason: .sync)
-        await profileViewModel.refreshNotificationAuthorization()
+        await profileViewModel.refreshReminderAuthorization()
         await syncReminderNotifications()
         await refreshTodayWidgetSnapshot()
         if let spaceID = sessionStore.currentSpace?.id {
@@ -479,10 +480,6 @@ final class AppContext {
         }
         profileViewModel.onTaskMutated = { [weak self] spaceID in
             self?.syncAfterMutation(spaceID: spaceID)
-        }
-        profileViewModel.onProfileSaved = { [weak self] user in
-            self?.sessionStore.currentUser = user
-            Task { await self?.refreshTodayWidgetSnapshot() }
         }
         profileViewModel.onPersonalDataDeleted = { [weak self] _, _ in
             guard let self else { return }

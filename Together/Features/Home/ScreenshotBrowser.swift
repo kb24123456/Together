@@ -2,23 +2,7 @@ import SwiftData
 import SwiftUI
 import UIKit
 
-// SwiftUI owns navigation and the toolbar. UIKit handles only the image gestures.
-struct ScreenshotGalleryViewer: UIViewControllerRepresentable {
-    let item: ScreenshotPeek
-    @Environment(\.modelContext) private var context
-    @Environment(\.dismiss) private var dismiss
-
-    func makeUIViewController(context: Context) -> ScreenshotBrowser {
-        ScreenshotBrowser(item: item, container: self.context.container) { [dismiss] in dismiss() }
-    }
-
-    func updateUIViewController(_ browser: ScreenshotBrowser, context: Context) {}
-
-    static func dismantleUIViewController(_ browser: ScreenshotBrowser, coordinator: ()) {
-        browser.stopViewing()
-    }
-}
-
+// A transparent presentation keeps the original tab or overdue sheet in place.
 struct ScreenshotPresenter: UIViewControllerRepresentable {
     @Binding var selection: ScreenshotPeek?
     let container: ModelContainer
@@ -34,8 +18,9 @@ struct ScreenshotPresenter: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ host: Host, context: Context) {
-        guard let selection, selection.gallery == nil else {
+        guard let selection else {
             if let browser = host.browser {
+                browser.stopViewing()
                 browser.dismiss(animated: false)
             }
             host.browser = nil
@@ -51,6 +36,7 @@ struct ScreenshotPresenter: UIViewControllerRepresentable {
     }
 
     static func dismantleUIViewController(_ host: Host, coordinator: ()) {
+        host.browser?.stopViewing()
         host.browser?.dismiss(animated: false)
     }
 }
@@ -62,14 +48,13 @@ final class ScreenshotBrowser: UIViewController, UIScrollViewDelegate, UIGesture
     private var index: Int { item.currentIndex }
     private var pages: [Int: ScreenshotPage] = [:]
     private let viewport = ScreenshotBackdropSource()
-    private let backdrop = UIView()
+    private let backdrop = ScreenshotPeekBackdrop()
+    private var backdropAnimator: UIViewPropertyAnimator?
+    private var dragStartBlur: CGFloat = 1
+    private var anchorY: CGFloat?
     private let stage = UIView()
-    private var galleryFrame = CGRect.zero
-    private var leavingGallery = false
+    private let pagerClip = UIView()
     private let pager = ScreenshotPager()
-    private let closeButton = UIButton(type: .system)
-    private let crop = UIView()
-    private let flight = UIImageView()
     private var pageWidth: CGFloat { pager.bounds.width - ScreenshotViewerLayout.gap }
     private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
     private var transition = ScreenshotTransition()
@@ -87,16 +72,15 @@ final class ScreenshotBrowser: UIViewController, UIScrollViewDelegate, UIGesture
         super.viewDidLoad()
         view.backgroundColor = .clear
         viewport.anchor = view
-        view.accessibilityViewIsModal = item.gallery == nil
-        backdrop.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? .black : .white }
-        backdrop.alpha = 0
-        view.addSubview(backdrop)
+        view.accessibilityViewIsModal = true
         view.addSubview(stage)
-        stage.addSubview(pager)
-        stage.addSubview(crop)
-        crop.clipsToBounds = true
-        crop.layer.cornerCurve = .continuous
-        crop.addSubview(flight)
+        // Clip neighbors at the screen edge during a drag, leaving the
+        // reading margins available for the current picture's shadow.
+        stage.addSubview(pagerClip)
+        pagerClip.clipsToBounds = true
+        pagerClip.addSubview(pager)
+        pager.clipsToBounds = false
+        pager.isUserInteractionEnabled = false
         pager.contentInsetAdjustmentBehavior = .never
         pager.isPagingEnabled = true
         pager.alwaysBounceHorizontal = item.ids.count > 1
@@ -110,22 +94,13 @@ final class ScreenshotBrowser: UIViewController, UIScrollViewDelegate, UIGesture
         pager.accessibilityCustomActions = [
             UIAccessibilityCustomAction(name: "放大或还原") { [weak self] _ in
                 guard let self, let page = pager.current else { return false }
-                let point = CGPoint(x: page.bounds.midX, y: page.bounds.midY)
+                let point = CGPoint(x: page.visibleFrame.midX, y: page.visibleFrame.midY)
                 page.toggleZoom(at: page.picture.convert(point, from: page), animated: !reduceMotion)
                 return true
             }
         ]
         pager.onClose = { [weak self] in self?.close() }
         pager.onStep = { [weak self] step in self?.move(by: step) }
-        closeButton.configuration = .glass()
-        closeButton.configuration?.image = UIImage(systemName: "xmark")
-        closeButton.configuration?.cornerStyle = .capsule
-        closeButton.tintColor = .label
-        closeButton.accessibilityLabel = "关闭截图"
-        closeButton.addTarget(self, action: #selector(close), for: .touchUpInside)
-        closeButton.alpha = 0
-        view.addSubview(closeButton)
-        closeButton.isHidden = item.gallery != nil
 
         let single = UITapGestureRecognizer(target: self, action: #selector(close))
         let double = UITapGestureRecognizer(target: self, action: #selector(zoom(_:)))
@@ -139,111 +114,86 @@ final class ScreenshotBrowser: UIViewController, UIScrollViewDelegate, UIGesture
         }
     }
 
-    // A navigation zoom needs a populated destination before viewDidAppear.
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        // Ignore transient safe-area changes during an interactive return.
-        guard item.gallery != nil, !leavingGallery, !view.bounds.isEmpty else { return }
-        let safe = view.safeAreaLayoutGuide.layoutFrame
-        guard !safe.isEmpty, safe != galleryFrame else { return }
-        galleryFrame = safe
-        if stage.bounds.size != safe.size {
-            for page in pages.values {
-                page.cancel()
-                page.removeFromSuperview()
-            }
-            pages.removeAll()
-            if item.zoomed || item.paging {
-                // A resized page starts fitted. Do not carry hidden controls into the new viewport.
-                Task { @MainActor [weak self] in
-                    self?.item.zoomed = false
-                    self?.item.paging = false
-                }
-            }
-        }
-        stage.frame = safe
-        backdrop.frame = view.bounds
-        backdrop.alpha = 1
-        layoutPager(in: stage.bounds)
-    }
-
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if item.gallery != nil {
-            if leavingGallery {
-                leavingGallery = false
-                view.setNeedsLayout()
-            }
-            if transition.open() { _ = transition.didOpen() }
-        } else if transition.phase == .waiting {
-            configureViewport()
-            open()
-        }
-    }
-
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        if item.gallery != nil { leavingGallery = true }
+        guard transition.phase == .waiting else { return }
+        let source = sourceFrame
+        configureViewport(source: source)
+        open(from: reduceMotion ? nil : source)
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if item.gallery == nil, isBeingDismissed || presentingViewController == nil { stopViewing() }
+        if isBeingDismissed || presentingViewController == nil { stopViewing() }
     }
 
     func stopViewing() {
+        _ = transition.close()
+        if let animator = backdropAnimator, animator.state == .active { animator.stopAnimation(true) }
+        backdropAnimator = nil
+        backdrop.stop()
         for page in pages.values { page.cancel() }
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
-        if item.gallery == nil, transition.phase != .waiting { finish() }
+        if transition.phase != .waiting { finish() }
     }
 
-    private func configureViewport() {
-        let safe = view.safeAreaLayoutGuide.layoutFrame
-        backdrop.frame = view.bounds
+    private func configureViewport(source: CGRect?) {
+        let rect = ScreenshotViewerLayout.viewport(in: view.safeAreaLayoutGuide.layoutFrame,
+                                                   showsHeading: item.gallery != nil)
+        anchorY = source.map { $0.midY - rect.minY }
+        let opaque = UIAccessibility.isReduceTransparencyEnabled
         stage.frame = view.bounds
-        closeButton.frame = CGRect(x: safe.minX + 16, y: safe.minY, width: 44, height: 44)
-        layoutPager(in: safe.inset(by: UIEdgeInsets(top: 48, left: 0, bottom: 0, right: 0)))
-    }
-
-    private func layoutPager(in rect: CGRect) {
+        pagerClip.frame = stage.bounds
+        if opaque { view.insertSubview(backdrop, belowSubview: stage) }
+        else { stage.insertSubview(backdrop, belowSubview: pagerClip) }
         pager.frame = CGRect(x: rect.minX, y: rect.minY, width: rect.width + ScreenshotViewerLayout.gap,
                              height: max(1, rect.height))
         pager.contentSize = CGSize(width: pager.bounds.width * CGFloat(item.ids.count), height: pager.bounds.height)
         pager.contentOffset.x = CGFloat(index) * pager.bounds.width
-        updatePages()
+        updatePages(includeNeighbors: false)
+        backdrop.prepare(in: view.bounds, picture: pictureFrame ?? rect, reduceTransparency: opaque,
+                         clearAbove: item.gallery == nil ? nil : rect.minY)
     }
 
     // Keep at most the current image and one neighbor on either side. No scroll observation.
-    private func updatePages() {
+    private func updatePages(includeNeighbors: Bool = true) {
         let range = ScreenshotViewerLayout.neighbors(of: index, count: item.ids.count)
         for key in pages.keys where !range.contains(key) {
             let old = pages.removeValue(forKey: key)
             old?.cancel()
             old?.removeFromSuperview()
         }
-        for key in [index, index - 1, index + 1] where range.contains(key) && pages[key] == nil {
+        let candidates = includeNeighbors ? [index, index - 1, index + 1] : [index]
+        for key in candidates where range.contains(key) && pages[key] == nil {
             let frame = CGRect(x: CGFloat(key) * pager.bounds.width, y: 0,
                                width: pageWidth, height: pager.bounds.height)
-            let page = ScreenshotPage(frame: frame, scale: view.traitCollection.displayScale, id: item.ids[key],
-                                      preview: key == item.initialIndex ? item.thumbnail : nil, container: container)
+            let id = item.ids[key]
+            let preview = key == item.initialIndex ? item.thumbnail : item.gallery?.registry.visibleTiles[id]?.image
+            let page = ScreenshotPage(frame: frame, scale: view.traitCollection.displayScale, anchorY: anchorY, id: id,
+                                      preview: preview, container: container)
+            page.onFrameChange = { [weak self] in
+                guard let self, key == index, transition.phase == .reading else { return }
+                refocusBackground()
+            }
             page.onZoom = { [weak self] active in
                 guard let self, key == index, transition.phase == .reading else { return }
                 withAnimation(.easeInOut(duration: reduceMotion ? 0.1 : 0.18)) {
                     self.item.zoomed = active
-                }
-                UIView.animate(withDuration: reduceMotion ? 0.1 : 0.18, delay: 0,
-                               options: [.beginFromCurrentState, .allowUserInteraction]) {
-                    self.closeButton.alpha = active ? 0 : 1
                 }
             }
             pages[key] = page
             pager.addSubview(page)
         }
         pager.current = pages[index]
-        pager.accessibilityValue = "第\(index + 1)张，共\(item.ids.count)张"
+        if let heading = item.heading {
+            let position = item.ids.count > 1 ? "，第\(index + 1)张，共\(item.ids.count)张" : ""
+            pager.accessibilityValue = "\(heading.title)，\(heading.subtitle)\(position)"
+        } else {
+            pager.accessibilityValue = nil
+        }
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -264,6 +214,16 @@ final class ScreenshotBrowser: UIViewController, UIScrollViewDelegate, UIGesture
         pager.current?.reset()
         item.settle(at: next)
         updatePages()
+        refocusBackground()
+    }
+
+    private func refocusBackground() {
+        guard let pictureFrame else { return }
+        backdrop.fitMasks(to: pictureFrame)
+        UIView.animate(withDuration: reduceMotion ? 0 : 0.18, delay: 0,
+                       options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut]) {
+            self.backdrop.focus(on: pictureFrame)
+        }
     }
 
     private func move(by step: Int) {
@@ -274,68 +234,75 @@ final class ScreenshotBrowser: UIViewController, UIScrollViewDelegate, UIGesture
     }
 
     private var sourceFrame: CGRect? {
-        let visible = view.safeAreaLayoutGuide.layoutFrame.insetBy(dx: 0, dy: 62)
-        guard let frame = viewport.frame(of: item.source), frame.intersects(visible) else { return nil }
+        guard let source = item.currentSource, let frame = viewport.frame(of: source),
+              frame.intersects(view.safeAreaLayoutGuide.layoutFrame) else { return nil }
         return frame
     }
 
-    // A single image layer travels between two clips. UIKit submits bounds, position,
-    // cornerRadius and opacity endpoints to Core Animation; no frame callback or list snapshot.
-    private func place(in rect: CGRect, image: CGRect, radius: CGFloat) {
-        crop.bounds = CGRect(origin: .zero, size: rect.size)
-        crop.center = CGPoint(x: rect.midX, y: rect.midY)
-        crop.layer.cornerRadius = radius
-        flight.frame = image.offsetBy(dx: -rect.minX, dy: -rect.minY)
+    private var pictureFrame: CGRect? {
+        guard let page = pager.current else { return nil }
+        let frame = page.visibleFrame.isEmpty ? page.bounds : page.visibleFrame
+        return page.convert(frame, to: stage)
     }
 
-    private func placeAtSource(_ rect: CGRect) {
-        guard let image = flight.image else { return }
-        place(in: rect, image: ScreenshotViewerLayout.aspectFill(image.size, in: rect), radius: item.sourceRadius)
+    private func focusBackground() {
+        if let pictureFrame { backdrop.focus(on: pictureFrame) }
     }
 
-    private func placeAtPage(_ page: ScreenshotPage) {
-        let image = page.picture.convert(page.picture.bounds, to: stage)
-        let visible = image.intersection(page.convert(page.bounds, to: stage))
-        place(in: visible.isEmpty ? image : visible, image: image, radius: 0)
+    private func place(_ page: ScreenshotPage, at source: CGRect) {
+        // The stage returns to the identity transform when a drag commits.
+        page.place(at: page.convert(source, from: stage), radius: item.radius(for: source.size))
+        backdrop.focus(on: source)
     }
 
-    private func open() {
+    private func open(from source: CGRect?) {
         guard let page = pager.current else { finish(); return }
         guard transition.open() else { return }
-        flight.image = item.thumbnail
-        pager.isHidden = true
-        let source = reduceMotion ? nil : sourceFrame
-        if let frame = source {
-            placeAtSource(frame)
+        if let source {
+            place(page, at: source)
         } else {
-            placeAtPage(page)
-            crop.alpha = 0
+            page.alpha = 0
+            focusBackground()
         }
-        let duration = ScreenshotTransition.duration(opening: true, fadeOnly: source == nil)
-        // A non-animated modal presentation can temporarily disable UIKit animations.
+        let expanding = source != nil
+        // UIKit can still have animations disabled inside an unanimated presentation.
         if UIView.areAnimationsEnabled {
-            animateOpening(page, duration: duration)
+            animateOpening(page, expanding: expanding)
         } else {
-            DispatchQueue.main.async { [weak self] in self?.animateOpening(page, duration: duration) }
+            Task { @MainActor [weak self] in self?.animateOpening(page, expanding: expanding) }
         }
     }
 
-    private func animateOpening(_ page: ScreenshotPage, duration: TimeInterval) {
+    private func animateOpening(_ page: ScreenshotPage, expanding: Bool) {
         guard transition.phase == .opening, view.window != nil else { return }
-        UIView.animate(withDuration: min(0.20, duration)) { self.backdrop.alpha = 1 }
-        UIView.animate(withDuration: 0.12, delay: max(0, duration - 0.12), options: [.allowUserInteraction]) {
-            self.closeButton.alpha = 1
+        let duration = ScreenshotTransition.duration(opening: true, fadeOnly: !expanding)
+        // The field expands with the photo. Dismissal scrubs just this one transform.
+        backdrop.activate(expanding: expanding)
+        let animator = UIViewPropertyAnimator(duration: duration, dampingRatio: 1) { [backdrop] in
+            backdrop.reveal()
         }
-        UIView.animate(withDuration: duration, delay: 0, options: [.allowUserInteraction, .curveEaseOut]) {
-            self.placeAtPage(page)
-            self.crop.alpha = 1
+        animator.pausesOnCompletion = true
+        backdropAnimator = animator
+        animator.startAnimation()
+        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: 1,
+                       initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+            page.place()
+            self.focusBackground()
+            page.alpha = 1
         } completion: { [weak self] _ in
-            guard let self, transition.didOpen() else { return }
-            pager.isHidden = false
-            crop.isHidden = true
-            flight.image = nil
-            UIAccessibility.post(notification: .screenChanged, argument: closeButton)
+            guard let self, transition.didOpen(), view.window != nil else { return }
+            pager.isUserInteractionEnabled = true
+            updatePages()
+            UIAccessibility.post(notification: .screenChanged, argument: pager)
         }
+    }
+
+    private func resumeBackdrop(closing: Bool, duration: TimeInterval) {
+        guard let animator = backdropAnimator, animator.state == .active else { return }
+        if animator.isRunning { animator.pauseAnimation() }
+        animator.isReversed = closing
+        animator.continueAnimation(withTimingParameters: UICubicTimingParameters(animationCurve: .easeOut),
+                                   durationFactor: duration / animator.duration)
     }
 
     override func accessibilityPerformEscape() -> Bool {
@@ -347,38 +314,37 @@ final class ScreenshotBrowser: UIViewController, UIScrollViewDelegate, UIGesture
 
     private func dismissImage(velocity: CGFloat = 0) {
         guard transition.acceptsInput else { return }
-        if pager.isDecelerating || pager.isDragging {
-            pager.setContentOffset(pager.contentOffset, animated: false)
+        if item.paging || pager.isDecelerating || pager.isDragging {
+            // Freeze a partial swipe where it is instead of snapping to a page boundary.
+            pager.isPagingEnabled = false
+            pager.stopScrollingAndZooming()
             settle()
         }
-        if item.gallery != nil {
-            guard transition.close() else { return }
-            HomeInteractionFeedback.selection()
-            finish()
-            return
-        }
-        let destination = sourceFrame
-        let fly = !reduceMotion && destination != nil && pager.current?.picture.image != nil
-        if transition.phase == .reading, fly, let page = pager.current {
-            flight.image = page.picture.image
-            placeAtPage(page)
-            crop.isHidden = false
-            pager.isHidden = true
-        }
-        guard transition.close() else { return }
+        guard transition.close(), let page = pager.current else { return }
         HomeInteractionFeedback.selection()
-        let duration = ScreenshotTransition.duration(opening: false, fadeOnly: !fly)
-        let distance = (destination?.midY ?? 0) - crop.center.y - stage.transform.ty
-        let speed = fly && abs(distance) > 20 ? min(6, max(-3, velocity / distance)) : 0
+        pager.isUserInteractionEnabled = false
+        for candidate in pages.values {
+            candidate.cancel()
+            if candidate !== page, !pager.bounds.intersects(candidate.frame) { candidate.isHidden = true }
+        }
+        let destination = reduceMotion || page.picture.image == nil ? nil : sourceFrame
+        let duration = ScreenshotTransition.duration(opening: false, fadeOnly: destination == nil)
+        let distance = (destination?.midY ?? 0) - page.convert(page.visibleFrame, to: view).midY
+        let speed = abs(distance) > 20 ? min(6, max(-3, velocity / distance)) : 0
+        if destination == nil && backdrop.usesMaterial {
+            if let animator = backdropAnimator, animator.isRunning { animator.pauseAnimation() }
+            backdrop.fadeOut(duration: duration)
+        } else {
+            resumeBackdrop(closing: true, duration: duration)
+        }
         UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: 1,
                        initialSpringVelocity: speed, options: [.beginFromCurrentState]) {
-            self.backdrop.alpha = 0
-            self.closeButton.alpha = 0
-            if fly, let destination {
+            for other in self.pages.values where other !== page { other.alpha = 0 }
+            if let destination {
                 self.stage.transform = .identity
-                self.placeAtSource(destination)
+                self.place(page, at: destination)
             } else {
-                self.stage.alpha = 0
+                self.pager.alpha = 0
             }
         } completion: { [weak self] _ in
             guard let self, view.window != nil else { return }
@@ -386,18 +352,16 @@ final class ScreenshotBrowser: UIViewController, UIScrollViewDelegate, UIGesture
         }
     }
 
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard let touched = touch.view else { return true }
-        return !touched.isDescendant(of: closeButton)
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let tap = gesture as? UITapGestureRecognizer, tap.numberOfTapsRequired == 2 else { return true }
+        guard transition.phase == .reading, let page = pager.current else { return false }
+        return page.visibleFrame.contains(touch.location(in: page))
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard transition.acceptsInput else { return false }
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
         let velocity = pan.velocity(in: view)
-        // Leave downward interactive returns to the system zoom. Keep upward
-        // dismissal at the end of a long document and both directions without zoom.
-        if item.gallery != nil, !reduceMotion, velocity.y > 0 { return false }
         return !pager.isDecelerating && pager.current?.drag(velocity) == .dismiss
     }
 
@@ -415,15 +379,20 @@ final class ScreenshotBrowser: UIViewController, UIScrollViewDelegate, UIGesture
             let progress = min(1, abs(delta.y) / 240)
             let scale = 1 - 0.22 * progress
             stage.transform = CGAffineTransform(translationX: delta.x, y: delta.y).scaledBy(x: scale, y: scale)
-            backdrop.alpha = 1 - progress
-            closeButton.alpha = 1 - progress
+            if let animator = backdropAnimator {
+                if pan.state == .began {
+                    if animator.isRunning { animator.pauseAnimation() }
+                    dragStartBlur = animator.fractionComplete
+                }
+                animator.fractionComplete = dragStartBlur * (1 - progress)
+            }
         case .ended where ScreenshotViewerLayout.shouldDismiss(distance: delta.y, speed: pan.velocity(in: view).y):
             dismissImage(velocity: pan.velocity(in: view).y)
         case .ended, .cancelled, .failed:
+            guard !reduceMotion else { return }
+            resumeBackdrop(closing: false, duration: 0.22)
             UIView.animate(withDuration: 0.22, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut]) {
                 self.stage.transform = .identity
-                self.backdrop.alpha = 1
-                self.closeButton.alpha = 1
             }
         default: break
         }

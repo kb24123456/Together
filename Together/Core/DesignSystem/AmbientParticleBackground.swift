@@ -135,14 +135,15 @@ struct AmbientParticleMotionDemand: Equatable {
     }
 }
 
-struct AmbientParticleBackground: View {
+/// Keep phase, power policy and visibility at the home root. The selected
+/// tab hosts the one drawing layer inside its own background.
+struct AmbientParticleHost<Content: View>: View {
+    private let content: (AmbientParticleLayer) -> Content
     let isEnabled: Bool
     let isMotionSuppressed: Bool
     let isSurfaceVisible: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.scenePhase) private var scenePhase
     @State private var isLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var thermalState = ProcessInfo.processInfo.thermalState
@@ -154,8 +155,10 @@ struct AmbientParticleBackground: View {
     init(
         isEnabled: Bool,
         isMotionSuppressed: Bool,
-        isSurfaceVisible: Bool
+        isSurfaceVisible: Bool,
+        @ViewBuilder content: @escaping (AmbientParticleLayer) -> Content
     ) {
+        self.content = content
         self.isEnabled = isEnabled
         self.isMotionSuppressed = isMotionSuppressed
         self.isSurfaceVisible = isSurfaceVisible
@@ -176,32 +179,11 @@ struct AmbientParticleBackground: View {
     }
 
     var body: some View {
-        TimelineView(
-            .animation(
-                minimumInterval: AmbientParticleRenderingPolicy.minimumFrameInterval,
-                paused: isTimelinePaused
-            )
-        ) { context in
-            let sample = motionTrack.sample(at: context.date)
-            let darkAppearance: Float = colorScheme == .dark ? 1 : 0
-            let contrastMultiplier: Float = colorSchemeContrast == .increased
-                ? Float(AmbientParticleRenderingPolicy.increasedContrastMultiplier)
-                : 1
-            Color.white
-                .visualEffect { content, geometry in
-                    content.colorEffect(
-                        ShaderLibrary.ambientParticleField(
-                            .float2(geometry.size),
-                            .float(Float(sample.phase)),
-                            .float(darkAppearance),
-                            .float(contrastMultiplier)
-                        )
-                    )
-                }
-        }
-        .opacity(isParticleLayerVisible ? 1 : 0)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        content(AmbientParticleLayer(
+            motionTrack: motionTrack,
+            isTimelinePaused: isTimelinePaused,
+            isParticleLayerVisible: isParticleLayerVisible
+        ))
         .onAppear {
             synchronizeMotion(with: motionDemand)
         }
@@ -322,5 +304,42 @@ struct AmbientParticleBackground: View {
             }
             completionTask = nil
         }
+    }
+}
+
+struct AmbientParticleLayer: View {
+    let motionTrack: AmbientParticleMotionTrack
+    let isTimelinePaused: Bool
+    let isParticleLayerVisible: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    var body: some View {
+        TimelineView(
+            .animation(
+                minimumInterval: AmbientParticleRenderingPolicy.minimumFrameInterval,
+                paused: isTimelinePaused
+            )
+        ) { context in
+            let sample = motionTrack.sample(at: context.date)
+            let darkAppearance: Float = colorScheme == .dark ? 1 : 0
+            let contrastMultiplier: Float = colorSchemeContrast == .increased
+                ? Float(AmbientParticleRenderingPolicy.increasedContrastMultiplier)
+                : 1
+            Color.white
+                .visualEffect { content, geometry in
+                    content.colorEffect(
+                        ShaderLibrary.ambientParticleField(
+                            .float2(geometry.size),
+                            .float(Float(sample.phase)),
+                            .float(darkAppearance),
+                            .float(contrastMultiplier)
+                        )
+                    )
+                }
+        }
+        .opacity(isParticleLayerVisible ? 1 : 0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

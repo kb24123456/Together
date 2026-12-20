@@ -6,6 +6,8 @@ struct ProfileDataManagementView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.hierarchy.spacing.section) {
+                TaskExportSection(viewModel: viewModel)
+
                 ProfileFlatSection(title: "危险操作") {
                     NavigationLink(value: ProfileRoute.accountDeletion) {
                         ProfileFlatDestinationRow(
@@ -23,7 +25,7 @@ struct ProfileDataManagementView: View {
                     .foregroundStyle(AppTheme.colors.profileAccent)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, AppTheme.spacing.xl)
+            .padding(.horizontal, AppTheme.hierarchy.spacing.component)
             .padding(.top, AppTheme.hierarchy.spacing.component)
             .padding(.bottom, AppTheme.hierarchy.spacing.page * 2)
         }

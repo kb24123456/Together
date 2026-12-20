@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftData
+import SwiftUI
 import Testing
 import TogetherCore
 import UIKit
@@ -823,78 +824,168 @@ struct TogetherTests {
         )
     }
 
-    @Test func homeModeTimelineWaveSequenceIncludesCompletedFallbackInVisualOrder() {
+    @Test func homeModeTimelineWaveOnlyIncludesDateAndActiveTasks() {
         let activeIDs = [UUID(), UUID()]
-        let completedIDs = [UUID(), UUID()]
-        let sequence = HomeModeTimelineWaveSequence(
-            activeTaskIDs: activeIDs,
-            completedTaskIDs: completedIDs,
-            includesWeeklyCompletedSummary: true
-        )
-
+        let sequence = HomeModeTimelineWaveSequence(activeTaskIDs: activeIDs)
         #expect(sequence.dateHeaderIndex == 0)
         #expect(sequence.taskIndex(for: activeIDs[0]) == 1)
         #expect(sequence.taskIndex(for: activeIDs[1]) == 2)
-        #expect(sequence.todayCompletedHeaderIndex == 3)
-        #expect(sequence.taskIndex(for: completedIDs[0]) == 4)
-        #expect(sequence.taskIndex(for: completedIDs[1]) == 5)
-        #expect(sequence.weeklyCompletedSummaryIndex == 6)
-        #expect(sequence.elementCount == 7)
-
-        let dateBarEntry = HomeModeTimelineWaveSequence(
-            activeTaskIDs: activeIDs,
-            completedTaskIDs: completedIDs,
-            includesWeeklyCompletedSummary: false
-        )
-        #expect(dateBarEntry.weeklyCompletedSummaryIndex == nil)
-        #expect(dateBarEntry.elementCount == 6)
-
-        let weeklyOnly = HomeModeTimelineWaveSequence(
-            activeTaskIDs: [],
-            completedTaskIDs: [],
-            includesWeeklyCompletedSummary: true,
-            includesDateHeader: false
-        )
-        #expect(weeklyOnly.dateHeaderIndex == nil)
-        #expect(weeklyOnly.todayCompletedHeaderIndex == nil)
-        #expect(weeklyOnly.weeklyCompletedSummaryIndex == 0)
-        #expect(weeklyOnly.elementCount == 1)
-
         #expect(sequence.taskIndex(for: UUID()) == nil)
+        #expect(sequence.elementCount == 3)
+        let empty = HomeModeTimelineWaveSequence(activeTaskIDs: [])
+        #expect(empty.dateHeaderIndex == nil)
+        #expect(empty.elementCount == 0)
     }
 
-    @Test func weeklyReviewMenuLayoutKeepsSpeedDialNearItsSourceAndInsideTheHomeSurface() {
-        let containerFrame = CGRect(x: 0, y: 96, width: 390, height: 700)
-        let sourceFrame = CGRect(x: 300, y: 130, width: 62, height: 44)
-        let regularWidth = HomeWeeklyReviewMenuLayout.actionWidth(
-            containerWidth: containerFrame.width,
-            usesAccessibilityLayout: false
+    @Test func completionSlotIsRelativeToOverlayBelowNavigationBar() {
+        let slot = CGRect(x: 291, y: 123, width: 83, height: 30)
+        let overlay = CGRect(x: 0, y: 116, width: 402, height: 660)
+        let anchor = HomeCompletionMenuLayout.localAnchor(slot: slot, overlay: overlay)
+        #expect(anchor.midY == 22)
+        #expect(anchor.maxX == overlay.width - 28)
+        let translated = HomeCompletionMenuLayout.localAnchor(
+            slot: slot.offsetBy(dx: 40, dy: -32), overlay: overlay.offsetBy(dx: 40, dy: -32)
         )
-        let origin = HomeWeeklyReviewMenuLayout.actionOrigin(
-            sourceFrame: sourceFrame,
-            containerFrame: containerFrame,
-            containerWidth: containerFrame.width,
-            actionWidth: regularWidth
-        )
+        #expect(translated == anchor)
+    }
 
-        #expect(regularWidth == 112)
-        #expect(origin.x == 250)
-        #expect(origin.y == 34)
-        #expect(sourceFrame.minX - origin.x == 50)
-
-        let leadingOrigin = HomeWeeklyReviewMenuLayout.actionOrigin(
-            sourceFrame: CGRect(x: 2, y: 130, width: 44, height: 44),
-            containerFrame: containerFrame,
-            containerWidth: containerFrame.width,
-            actionWidth: regularWidth
+    @Test func completionMenuKeepsTopTrailingAnchorAndFitsCompactHeight() {
+        let source = CGRect(x: 272, y: 34, width: 90, height: 30)
+        let regular = HomeCompletionMenuLayout.expandedFrame(
+            anchor: source, available: CGSize(width: 390, height: 700), preferred: CGSize(width: 196, height: 155)
         )
-        #expect(leadingOrigin.x == HomeWeeklyReviewMenuLayout.screenInset)
-
-        let narrowAccessibilityWidth = HomeWeeklyReviewMenuLayout.actionWidth(
-            containerWidth: 250,
-            usesAccessibilityLayout: true
+        #expect(regular.maxX == source.maxX)
+        #expect(regular.minY == source.minY)
+        let compact = HomeCompletionMenuLayout.expandedFrame(
+            anchor: source, available: CGSize(width: 320, height: 190), preferred: CGSize(width: 420, height: 380)
         )
-        #expect(narrowAccessibilityWidth == 196)
+        #expect(compact.minX == 12)
+        #expect(compact.maxX == 308)
+        #expect(compact.minY >= 0)
+        #expect(compact.maxY == 178)
+    }
+
+    @Test func completionMorphConnectsFlatLabelAndFullZoomSource() {
+        let anchor = CGRect(x: 283, y: 7, width: 83, height: 30)
+        let menu = CGRect(x: 110, y: 7, width: 256, height: 184)
+        let start = HomeCompletionMorph(anchor: anchor, menu: menu, progress: 0)
+        let middle = HomeCompletionMorph(anchor: anchor, menu: menu, progress: 0.5)
+        let end = HomeCompletionMorph(anchor: anchor, menu: menu, progress: 1)
+
+        #expect(start.frame == anchor)
+        #expect(start.radius == anchor.height / 2)
+        #expect(start.labelOpacity == 1 && start.glassOpacity == 0 && start.contentOpacity == 0)
+        #expect(middle.frame.maxX == anchor.maxX)
+        #expect(middle.frame.height > menu.height * 0.95)
+        #expect(middle.frame.width < menu.width * 0.9)
+        #expect(middle.radius > end.radius * 2)
+        #expect(middle.labelOpacity == 0 && middle.glassOpacity == 1)
+        #expect(middle.contentOpacity > 0 && middle.contentOpacity < 1)
+        #expect(end.frame == menu)
+        #expect(end.radius == 34)
+        #expect(end.labelOpacity == 0 && end.glassOpacity == 1 && end.contentOpacity == 1)
+    }
+
+    @Test func completionPageUsesMenuCountUntilTheFirstListResult() {
+        let counts: [HomeCompletionScope: Int] = [.today: 0, .week: 22]
+        #expect(HomeCompletionScope.today.navigationSubtitle(menuCounts: counts, loadedCount: nil) == "共 0 项")
+        #expect(HomeCompletionScope.week.navigationSubtitle(menuCounts: counts, loadedCount: nil) == "共 22 项")
+        #expect(HomeCompletionScope.week.navigationSubtitle(menuCounts: counts, loadedCount: 0) == "共 0 项")
+        #expect(HomeCompletionScope.today.navigationSubtitle(menuCounts: counts, loadedCount: 3) == "共 3 项")
+        #expect(HomeCompletionScope.week.navigationSubtitle(menuCounts: [:], loadedCount: nil) == "共 – 项")
+    }
+
+    @Test func completionCollapseDistributesTravelAcrossFrames() {
+        let anchor = CGRect(x: 283, y: 7, width: 83, height: 30)
+        let menu = CGRect(x: 110, y: 7, width: 256, height: 184)
+        let duration = HomeCompletionMorph.collapseDuration
+        func frame(at seconds: Double) -> CGRect {
+            let progress = 1 - HomeCompletionMorph.collapseCurve.value(at: min(1, seconds / duration))
+            return HomeCompletionMorph(anchor: anchor, menu: menu, progress: progress).frame
+        }
+        #expect(frame(at: 0) == menu)
+        #expect(frame(at: 0.05).width < menu.width)
+        #expect(frame(at: 0.10).maxY < menu.maxY)
+        #expect(frame(at: duration) == anchor)
+
+        for fps in [60.0, 120.0] {
+            var previous = menu
+            for tick in 1...Int(ceil(duration * fps)) {
+                let current = frame(at: Double(tick) / fps)
+                #expect(current.width <= previous.width && current.maxY <= previous.maxY)
+                let step = hypot(current.minX - previous.minX, current.maxY - previous.maxY)
+                #expect(step < 1600 / fps)
+                previous = current
+            }
+        }
+    }
+
+    @Test func completionMorphKeepsCompactMenuWithinInsetsThroughoutCollapse() {
+        let anchor = CGRect(x: 191, y: 60, width: 110, height: 46)
+        let available = CGSize(width: 320, height: 190)
+        let menu = HomeCompletionMenuLayout.expandedFrame(
+            anchor: anchor, available: available, preferred: CGSize(width: 460, height: 380)
+        )
+        for step in (0...60).reversed() {
+            let sample = HomeCompletionMorph(anchor: anchor, menu: menu, progress: CGFloat(step) / 60)
+            #expect(sample.frame.minX >= 12 && sample.frame.maxX <= available.width - 12)
+            #expect(sample.frame.minY >= 0 && sample.frame.maxY <= available.height - 12)
+            #expect(sample.radius <= min(sample.frame.width, sample.frame.height) / 2)
+            #expect(sample.labelOpacity * sample.contentOpacity == 0)
+        }
+    }
+
+    @Test func completionMenuHapticsOnlyFollowChangesBetweenValidRows() {
+        var gesture = CompletionMenuTouchFeedback()
+        let rows: [Int?] = [nil, 0, 0, 1, 1, nil, 1, nil, 2, 1, 0, nil]
+        let ticks = rows.indices.filter { gesture.moved(to: rows[$0]) }
+        #expect(ticks == [3, 8, 9, 10])
+        #expect(gesture.didChangeRow)
+    }
+
+    @Test func completionMenuTapRetainsConfirmationAfterLeavingAndReenteringSameRow() {
+        var gesture = CompletionMenuTouchFeedback()
+        for row in [2, nil, 2, 2] {
+            let tick = gesture.moved(to: row)
+            #expect(!tick)
+        }
+        #expect(!gesture.didChangeRow)
+    }
+
+    @Test func completionMenuPressTracksRowsAndCancelsOutside() {
+        func target(_ x: CGFloat, _ y: CGFloat) -> Int? {
+            HomeCompletionMenuLayout.rowIndex(
+                at: CGPoint(x: x, y: y), width: 196, rowHeight: 46, count: 3
+            )
+        }
+        #expect(target(0, 0) == 0)
+        #expect(target(195, 45.9) == 0)
+        #expect(target(60, 46) == 1)
+        #expect(target(60, 92) == nil)
+        #expect(target(60, 137.9) == 2)
+        #expect(target(60, 103.9) == nil)
+        #expect(target(60, 104) == 2)
+        #expect(target(60, 149.9) == 2)
+        #expect(target(60, 150) == nil)
+        #expect(target(196, 92) == nil)
+        #expect(target(-1, 70) == nil)
+        #expect(target(70, -1) == nil)
+        #expect(target(60, 48) == 1)
+    }
+
+    @Test func completionPressPillFollowsFullRowWithOnlyHorizontalInset() {
+        for height: CGFloat in [44, 52, 63] {
+            for row in 0..<3 {
+                let pill = HomeCompletionMenuLayout.pressedFrame(row: row, width: 196, rowHeight: height)
+                #expect(pill.minX == 8)
+                #expect(pill.maxX == 188)
+                #expect(pill.minY == CGFloat(row) * height + (row == 2 ? 12 : 0))
+                #expect(pill.height == height)
+                #expect(HomeCompletionMenuLayout.rowIndex(
+                    at: CGPoint(x: 1, y: pill.midY), width: 196, rowHeight: height, count: 3
+                ) == row)
+            }
+        }
     }
 
     @Test func itemStateMachineCompletesInProgressTask() async throws {
@@ -1186,26 +1277,42 @@ struct TogetherTests {
     }
 
     @Test func completedTaskRangeUsesExpectedDayWeekAndMonthBounds() throws {
-        let calendar = gregorianCalendar()
+        var calendar = gregorianCalendar()
+        calendar.firstWeekday = 2
         let thursday = try #require(calendar.date(from: DateComponents(year: 2030, month: 6, day: 20, hour: 12)))
         let today = CompletedTaskRange.today.bounds(for: thursday, calendar: calendar)
-        let workweek = CompletedTaskRange.workweek.bounds(for: thursday, calendar: calendar)
-        let workweekExcludingToday = CompletedTaskRange.workweekExcludingToday.bounds(for: thursday, calendar: calendar)
+        let week = CompletedTaskRange.week.bounds(for: thursday, calendar: calendar)
         let month = CompletedTaskRange.month.bounds(for: thursday, calendar: calendar)
 
         #expect(today.lowerBound == calendar.date(from: DateComponents(year: 2030, month: 6, day: 20)))
         #expect(today.upperBound == calendar.date(from: DateComponents(year: 2030, month: 6, day: 21)))
-        #expect(workweek.lowerBound == calendar.date(from: DateComponents(year: 2030, month: 6, day: 17)))
-        #expect(workweek.upperBound == calendar.date(from: DateComponents(year: 2030, month: 6, day: 22)))
-        #expect(workweekExcludingToday.lowerBound == calendar.date(from: DateComponents(year: 2030, month: 6, day: 17)))
-        #expect(workweekExcludingToday.upperBound == calendar.date(from: DateComponents(year: 2030, month: 6, day: 20)))
+        #expect(week.lowerBound == calendar.date(from: DateComponents(year: 2030, month: 6, day: 17)))
+        #expect(week.upperBound == calendar.date(from: DateComponents(year: 2030, month: 6, day: 24)))
+        let sunday = try #require(calendar.date(from: DateComponents(year: 2030, month: 6, day: 23, hour: 23)))
+        #expect(HomeCompletionScope.week.range.bounds(for: sunday, calendar: calendar) == week)
+        #expect(CompletedHistoryFilter.week.bounds(for: sunday, calendar: calendar) == week)
+        #expect(week.requiredRange.contains(sunday))
+        let nextMonday = try #require(week.upperBound)
+        #expect(!week.requiredRange.contains(nextMonday))
         #expect(month.lowerBound == calendar.date(from: DateComponents(year: 2030, month: 6, day: 1)))
         #expect(month.upperBound == calendar.date(from: DateComponents(year: 2030, month: 7, day: 1)))
         #expect(CompletedTaskRange.all.bounds(for: thursday, calendar: calendar).lowerBound == nil)
     }
 
+    @Test func completionWeekMatchesCalendarAcrossDaylightSavingTime() throws {
+        var calendar = gregorianCalendar()
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        calendar.firstWeekday = 1
+        let sunday = try #require(calendar.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 15)))
+        let week = HomeCompletionScope.week.range.bounds(for: sunday, calendar: calendar)
+        #expect(week.lowerBound == calendar.startOfDay(for: sunday))
+        #expect(week.upperBound == calendar.date(from: DateComponents(year: 2026, month: 3, day: 15)))
+        #expect(week == CompletedHistoryFilter.week.bounds(for: sunday, calendar: calendar))
+    }
+
     @Test func completedHistoryFilterUsesShortcutAndPreciseBounds() throws {
-        let calendar = gregorianCalendar()
+        var calendar = gregorianCalendar()
+        calendar.firstWeekday = 2
         let reference = try #require(calendar.date(from: DateComponents(year: 2030, month: 6, day: 20, hour: 12)))
         let specificMonth = CompletedHistoryFilter.specificMonth(reference)
             .normalized(calendar: calendar)
@@ -1269,10 +1376,8 @@ struct TogetherTests {
         calendar.timeZone = .current
         let todayStart = calendar.startOfDay(for: .now)
         let today = try #require(calendar.date(bySettingHour: 10, minute: 0, second: 0, of: todayStart))
-        let weeklyRange = CompletedTaskRange.workweekExcludingToday.bounds(for: .now, calendar: calendar)
-        let weeklyCompleted = weeklyRange.upperBound.flatMap { upperBound in
-            calendar.date(byAdding: .hour, value: -1, to: upperBound)
-        }.flatMap { candidate in
+        let weeklyRange = CompletedTaskRange.week.bounds(for: .now, calendar: calendar)
+        let weeklyCompleted = calendar.date(byAdding: .hour, value: -1, to: todayStart).flatMap { candidate in
             if let lowerBound = weeklyRange.lowerBound, candidate >= lowerBound {
                 return candidate
             }
@@ -1298,7 +1403,7 @@ struct TogetherTests {
         await viewModel.reload()
 
         #expect(viewModel.completedTimelineEntries.map(\.title) == ["今天完成"])
-        #expect(viewModel.weeklyCompletedEntryCount == (weeklyCompleted == nil ? 0 : 1))
+        #expect(viewModel.completionCounts[.week] == (weeklyCompleted == nil ? 1 : 2))
     }
 
     @Test func completingTaskMovesToCompletedPresentationIdentity() async throws {
@@ -1313,6 +1418,8 @@ struct TogetherTests {
 
         #expect(viewModel.activeTimelineEntries.isEmpty)
         #expect(viewModel.activeTimelineSections.isEmpty)
+        #expect(viewModel.completionCounts[.today] == 1)
+        #expect(viewModel.completionCounts[.week] == 1)
         let completedEntry = try #require(viewModel.completedTimelineEntries.first)
         #expect(activeEntry.itemID == item.id)
         #expect(completedEntry.itemID == item.id)
@@ -2326,7 +2433,7 @@ struct TogetherTests {
     }
 
     @Test func homeReloadKeepsTasksWhenWeeklyCompletedCountFails() async throws {
-        let weeklyRange = CompletedTaskRange.workweekExcludingToday.bounds(for: .now, calendar: .current)
+        let weeklyRange = CompletedTaskRange.week.bounds(for: .now, calendar: .current)
         var expectedWeeklyCount = 0
         let sessionStore = SessionStore()
         sessionStore.seedMock(
@@ -2352,7 +2459,7 @@ struct TogetherTests {
         await viewModel.reload()
 
         #expect(viewModel.activeTimelineEntries.map(\.title) == ["未完成仍显示"])
-        #expect(viewModel.weeklyCompletedEntryCount == expectedWeeklyCount)
+        #expect(viewModel.completionCounts[.week] == expectedWeeklyCount)
     }
 
     @Test func timelineReevaluatesSectionsAndCountsAfterChanges() {
@@ -2847,59 +2954,27 @@ struct TogetherTests {
         #expect(viewModel.activeTimelineEntries.map(\.id) == [succeeds.id])
     }
 
-    @Test func weeklyCompletedSheetExcludesTodayAndSortsDescending() async throws {
-        var calendar = Calendar.current
-        calendar.timeZone = .current
-        let todayStart = calendar.startOfDay(for: .now)
-        let today = try #require(calendar.date(bySettingHour: 10, minute: 0, second: 0, of: todayStart))
-        let weeklyRange = CompletedTaskRange.workweekExcludingToday.bounds(for: .now, calendar: calendar)
-        let latestHistorical = weeklyRange.upperBound.flatMap { upperBound in
-            calendar.date(byAdding: .hour, value: -1, to: upperBound)
-        }.flatMap { candidate in
-            if let lowerBound = weeklyRange.lowerBound, candidate >= lowerBound {
-                return candidate
-            }
-            return nil
+    @Test func completionPagesIncludeTodayAndUseFullCountsBeyondPreviewLimit() async throws {
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: .now)
+        let monday = try #require(CompletedTaskRange.week.bounds(for: start, calendar: calendar).lowerBound)
+        let items = (0..<65).map { index in
+            makeHomeFilterItem(title: "完成 \(index)", completedAt: start.addingTimeInterval(Double(index)), status: .completed)
         }
-        let earlierHistorical = latestHistorical.flatMap { latest in
-            calendar.date(byAdding: .day, value: -1, to: latest)
-        }.flatMap { candidate in
-            if let lowerBound = weeklyRange.lowerBound, candidate >= lowerBound {
-                return candidate
-            }
-            return nil
+        let old = makeHomeFilterItem(title: "上周", completedAt: monday.addingTimeInterval(-1), status: .completed)
+        let viewModel = makeInlineDetailHomeViewModel(repository: MockItemRepository(items: [old] + items))
+        await viewModel.reload()
+        #expect(viewModel.completionCounts[.today] == 65)
+        #expect(viewModel.completionCounts[.week] == 65)
+        for scope in HomeCompletionScope.allCases {
+            let loaded = try await viewModel.loadCompletedItems(scope)
+            #expect(loaded.map(\.id) == items.reversed().map(\.id))
         }
-        let sessionStore = SessionStore()
-        sessionStore.seedMock(
-            currentUser: MockDataFactory.makeCurrentUser(),
-            singleSpace: MockDataFactory.makeSingleSpace()
-        )
-        var items = [
-            makeHomeFilterItem(title: "今天完成", completedAt: today, status: .completed)
-        ]
-        var expectedTitles: [String] = []
-        if let latestHistorical {
-            items.append(makeHomeFilterItem(title: "最近历史完成", completedAt: latestHistorical, status: .completed))
-            expectedTitles.append("最近历史完成")
-        }
-        if let earlierHistorical {
-            items.append(makeHomeFilterItem(title: "更早历史完成", completedAt: earlierHistorical, status: .completed))
-            expectedTitles.append("更早历史完成")
-        }
-        let viewModel = HomeViewModel(
-            sessionStore: sessionStore,
-            taskApplicationService: CapturingTaskApplicationService(),
-            itemRepository: MockItemRepository(items: items),
-        )
-
-        await viewModel.loadWeeklyCompletedSheet()
-
-        #expect(viewModel.weeklyCompletedSheetItems.map(\.title) == expectedTitles)
     }
 
-    @Test func weeklyCompletedSheetSeparatesListFailureFromCount() async throws {
+    @Test func weeklyCompletedPageSeparatesListFailureFromCount() async throws {
         let calendar = Calendar.current
-        let weeklyRange = CompletedTaskRange.workweekExcludingToday.bounds(for: .now, calendar: calendar)
+        let weeklyRange = CompletedTaskRange.week.bounds(for: .now, calendar: calendar)
         guard let lowerBound = weeklyRange.lowerBound,
               let upperBound = weeklyRange.upperBound,
               lowerBound < upperBound else {
@@ -2923,11 +2998,28 @@ struct TogetherTests {
             ),
         )
 
-        await viewModel.loadWeeklyCompletedSheet()
+        await viewModel.reload()
+        await #expect(throws: (any Error).self) {
+            _ = try await viewModel.loadCompletedItems(.week)
+        }
+        #expect(viewModel.completionCounts[.week] == 1)
+    }
 
-        #expect(viewModel.weeklyCompletedEntryCount == 1)
-        #expect(viewModel.weeklyCompletedSheetItems.isEmpty)
-        #expect(viewModel.didFailLoadingWeeklyCompletedSheet)
+    @Test func weeklyArchiveSeparatesWeekendDaysByCompletionEvenAfterArchiving() throws {
+        let calendar = Calendar.current
+        let start = try #require(calendar.dateInterval(of: .weekOfYear, for: .now)?.start)
+        let dates = try (0..<7).map { offset in
+            try #require(calendar.date(byAdding: .day, value: offset, to: start))
+        }
+        let model = makeCompletedHistoryViewModel(items: [], initialFilter: .week)
+        model.items = dates.map { date in
+            var item = makeHomeFilterItem(title: "已归档", completedAt: date, status: .completed)
+            item.isArchived = true
+            item.archivedAt = dates.last
+            return item
+        }
+        let expected = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+        #expect(model.sections.map(\.title) == dates.reversed().map { expected[calendar.component(.weekday, from: $0) - 1] })
     }
 
     @Test func completedHistoryFiltersAndSearchesSubtasks() async throws {
@@ -4148,6 +4240,68 @@ struct TogetherTests {
 
         #expect(try await repository.fetchItem(itemID: item.id)?.isUrgent == false)
         #expect(viewModel.item(for: item.id)?.isUrgent == false)
+    }
+
+    @Test func quickChangesPersistWithoutTouchingAnotherTasksEditor() async throws {
+        var item = makeHomeFilterItem(title: "行内", completedAt: nil, status: .inProgress)
+        item.notes = "原备注"
+        let subtask = TaskSubtask(itemID: item.id, creatorID: item.creatorID, title: "核对",
+                                  isCompleted: false, sortOrder: 0)
+        item.subtasks = [subtask]
+        let other = makeHomeFilterItem(title: "另一条", completedAt: nil, status: .inProgress)
+        let repository = MockItemRepository(items: [item, other])
+        let model = makeInlineDetailHomeViewModel(repository: repository)
+        await model.reload()
+        model.presentItemDetail(other.id)
+        model.updateDraftTitle("尚未保存")
+        var mutationCount = 0
+        model.onTaskMutated = { _ in mutationCount += 1 }
+
+        model.submitQuickChange(.subtask(subtask.id, completed: true), for: item.id)
+        model.submitQuickChange(.urgent(true), for: item.id)
+        #expect(model.timelineDraft(for: item.id)?.subtasks.first?.isCompleted == true)
+        #expect(model.timelineDraft(for: item.id)?.isUrgent == true)
+        await model.waitForQuickChanges(for: item.id)
+        model.submitQuickChange(.urgent(true), for: item.id)
+        await model.waitForQuickChanges(for: item.id)
+        #expect(mutationCount == 1)
+        #expect(model.detailDraft?.title == "尚未保存")
+        #expect(model.selectedItemID == other.id)
+        #expect(!model.isUpdatingTimelineItem(item.id))
+        let saved = try #require(try await repository.fetchItem(itemID: item.id))
+        #expect(saved.subtasks.first?.isCompleted == true)
+        #expect(saved.subtasks.first?.id == subtask.id)
+        #expect(saved.isUrgent && saved.status == .inProgress)
+        #expect(saved.title == item.title && saved.notes == item.notes)
+        #expect(try await repository.fetchItem(itemID: other.id)?.title == other.title)
+    }
+
+    @Test func quickChangesRejectCompletedTasksAndActiveEditor() async throws {
+        let done = makeHomeFilterItem(title: "已完成", completedAt: .now, status: .completed)
+        let active = makeHomeFilterItem(title: "编辑中", completedAt: nil, status: .inProgress)
+        let repository = MockItemRepository(items: [active, done])
+        let model = makeInlineDetailHomeViewModel(repository: repository)
+        await model.reload()
+        model.presentItemDetail(active.id)
+        model.submitQuickChange(.urgent(true), for: done.id)
+        model.submitQuickChange(.urgent(true), for: active.id)
+        #expect(!model.isUpdatingTimelineItem(done.id))
+        #expect(!model.isUpdatingTimelineItem(active.id))
+        #expect(try await repository.fetchItem(itemID: active.id)?.isUrgent == false)
+        #expect(try await repository.fetchItem(itemID: done.id)?.isUrgent == false)
+    }
+
+    @Test func failedQuickChangeRestoresValueAndLeavesRowAvailable() async {
+        let item = makeHomeFilterItem(title: "行内修改", completedAt: nil, status: .inProgress)
+        let model = makeInlineDetailHomeViewModel(repository: MockItemRepository(items: []))
+        model.items = [item]
+        model.submitQuickChange(.urgent(true), for: item.id)
+        #expect(model.timelineDraft(for: item.id)?.isUrgent == true)
+        await model.waitForQuickChanges(for: item.id)
+        #expect(model.timelineDraft(for: item.id)?.isUrgent == false)
+        #expect(!model.isUpdatingTimelineItem(item.id))
+        #expect(model.operationErrorMessage != nil)
+        #expect(model.updateFeedback == nil)
     }
 
     @Test func inlineDetailSubtaskEditingPersistsAndReorders() async throws {

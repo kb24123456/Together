@@ -1,6 +1,7 @@
 import Foundation
 
 enum MascotSurface: Hashable, Sendable {
+    case launch
     case home
     case editor(UUID)
 }
