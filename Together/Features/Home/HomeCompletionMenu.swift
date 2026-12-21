@@ -2,13 +2,52 @@ import SwiftUI
 import UIKit
 
 struct HomeCompletionLabel: View {
+    let count: Int?
+    var isVisibleTrigger = false
+    @Environment(HomeCompletionFeedback.self) private var feedback
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .subheadline) private var numberSize: CGFloat = 15
+    @State private var highlighted = false
+
     var body: some View {
+        let displayed = feedback.pending?.baseline ?? count
         HStack(spacing: 5) {
             Text("已完成")
-            Image(systemName: "chevron.down")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+            ZStack {
+                // Reserve two digits and let larger totals grow toward the leading edge.
+                Text(verbatim: "00").hidden()
+                Text(verbatim: displayed.map(String.init) ?? "–")
+                    .contentTransition(reduceMotion ? .opacity : .numericText(value: Double(displayed ?? 0)))
+                    .animation(reduceMotion ? .easeOut(duration: 0.12) : .smooth(duration: 0.32), value: displayed)
+            }
+            .font(.system(size: numberSize, weight: .semibold, design: .rounded).monospacedDigit())
+            .foregroundStyle(highlighted ? AppTheme.colors.coral : Color.primary)
+            .background {
+                Circle()
+                    .fill(RadialGradient(colors: [AppTheme.colors.coral.opacity(0.20), .clear],
+                                         center: .center, startRadius: 0, endRadius: 15))
+                    .frame(width: 30, height: 30)
+                    .opacity(highlighted ? 1 : 0)
+            }
+            .onGeometryChange(for: CGRect.self) { proxy in
+                isVisibleTrigger ? proxy.frame(in: .global) : .zero
+            } action: { frame in
+                if !frame.isEmpty { feedback.numberFrame = frame }
+            }
+            .onDisappear {
+                guard isVisibleTrigger else { return }
+                feedback.numberFrame = .zero
+                feedback.reset()
+            }
+            .task(id: isVisibleTrigger ? feedback.pulse?.id : nil) {
+                guard isVisibleTrigger, !reduceMotion, feedback.pulse != nil else {
+                    highlighted = false
+                    return
+                }
+                withAnimation(.easeOut(duration: 0.12)) { highlighted = true }
+                do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
+                withAnimation(.easeOut(duration: 0.36)) { highlighted = false }
+            }
         }
         .font(AppTheme.typography.hierarchy(.supporting, weight: .medium))
         .foregroundStyle(.primary)
@@ -277,7 +316,7 @@ struct HomeCompletionMenu: View {
             HomeInteractionFeedback.selection()
             isPresented = true
         } label: {
-            HomeCompletionLabel()
+            HomeCompletionLabel(count: viewModel.completionCounts[.today], isVisibleTrigger: !isPresented)
                 .frame(minHeight: 44)
                 .contentShape(.rect)
         }
@@ -285,6 +324,7 @@ struct HomeCompletionMenu: View {
         .allowsHitTesting(!isPresented)
         .accessibilityHidden(isPresented)
         .accessibilityLabel("已完成")
+        .accessibilityValue(viewModel.completionCounts[.today].map { "今天已完成 \($0) 项" } ?? "今日数量暂不可用")
         .accessibilityHint("查看今天、本周已完成任务和执行回顾")
         .accessibilityIdentifier("together.completion.menu")
         .accessibilityFocused($triggerFocused)
@@ -533,7 +573,11 @@ struct HomeCompletedPage: View {
                         CompletedTaskRow(
                             item: item, subtitle: subtitle(for: item),
                             trailingText: item.completedAt?.formatted(date: .omitted, time: .shortened) ?? "",
-                            showsArchivedDate: false, archivedDateText: ""
+                            showsArchivedDate: false, archivedDateText: "",
+                            onRestore: {
+                                try await viewModel.restoreCompletedItem(item)
+                                items?.removeAll { $0.id == item.id }
+                            }
                         )
                         .listRowSeparator(.hidden)
                     }

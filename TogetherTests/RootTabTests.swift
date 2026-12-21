@@ -23,6 +23,20 @@ struct RootTabTests {
         #expect(HomeActionIcon.week.path.cgPath.boundingBoxOfPath == outline)
     }
 
+    @Test func swipeIconsFitIncludingStrokesAndKeepDistinctActions() {
+        let canvas = CGRect(x: 0, y: 0, width: 24, height: 24)
+        for icon in TaskSwipeIcon.allCases {
+            let bounds = icon.artwork.cgPath.boundingBoxOfPath
+            #expect(canvas.insetBy(dx: 1, dy: 1).contains(bounds))
+            #expect(bounds.width >= 17 && bounds.height >= 17)
+        }
+        let calendar = HomeActionIcon.week.path.strokedPath(StrokeStyle(lineWidth: 1.65, lineCap: .round, lineJoin: .round))
+        #expect(TaskSwipeIcon.nextWorkday.artwork.cgPath.boundingBoxOfPath == calendar.cgPath.boundingBoxOfPath)
+        #expect(TaskSwipeIcon.nextWorkday.artwork != calendar)
+        #expect(!TaskSwipeIcon.setUrgent.artwork.contains(CGPoint(x: 10, y: 10)))
+        #expect(TaskSwipeIcon.clearUrgent.artwork.contains(CGPoint(x: 10, y: 10)))
+    }
+
     @Test func profileAndTabArtworkFitTheirCanvasThroughoutPlayback() {
         let bounds = CGRect(x: 0, y: 0, width: 24, height: 24).insetBy(dx: 0.825, dy: 0.825)
         for icon in ProfileIcon.allCases {

@@ -211,11 +211,6 @@ enum AppTheme {
         static let pill: CGFloat = 999
     }
 
-    enum metrics {
-        /// SF Symbol "checkmark" 视觉居中补偿：字形短臂偏左下、长臂延伸右上，需向左下微调
-        static let checkmarkVisualOffset: CGSize = CGSize(width: -0.5, height: 0.5)
-    }
-
     /// 标准动画曲线（Wave 5 design system 统一）。
     /// 在所有 view 用这些常量代替散落的 `.spring(response: 0.3x, dampingFraction: 0.8x)`，
     /// 确保 app 内动画节奏一致。

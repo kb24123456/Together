@@ -223,6 +223,31 @@ struct SharedScreenshotTests {
         #expect(shape.path(in: bounds).boundingRect == CGRect(x: 25, y: 6, width: 103.5, height: 48))
     }
 
+    @Test func galleryHoldsOnlyTappedCardsUntilTheirOwnFeedbackFinishes() {
+        func pending() -> GalleryTask {
+            GalleryTask(task: Item(id: UUID(), creatorID: UUID(), title: "截图", status: .inProgress,
+                                   createdAt: .now, updatedAt: .now, isDraft: false))
+        }
+        let first = pending(), second = pending(), deleted = pending(), other = pending()
+        let saved = [first, second, other].map { entry in
+            var item = entry.task
+            item.status = .completed
+            return GalleryTask(task: item)
+        }
+        var holding = [first.id: first, second.id: second, deleted.id: deleted]
+        func gallery(_ scope: GalleryContent.Scope) -> GalleryContent {
+            GalleryContent(tasks: GalleryContent.displaying(saved, holding: holding), calendar: .current, scope: scope)
+        }
+        #expect(gallery(.pending).pageIDs == [first.id, second.id])
+        #expect(gallery(.completed).pageIDs == [other.id])
+        holding[first.id] = nil
+        #expect(gallery(.pending).pageIDs == [second.id])
+        #expect(gallery(.pending).completedCount == 2)
+        holding.removeAll()
+        #expect(gallery(.completed).tasks == saved)
+        #expect(GalleryContent.displaying([first], holding: holding) == [first])
+    }
+
     @Test func galleryCountsStayInSyncAcrossRapidScopeChanges() {
         var item = Item(id: UUID(), creatorID: UUID(), title: "截图", status: .inProgress,
                         createdAt: .now, updatedAt: .now, isDraft: false)

@@ -64,7 +64,6 @@ struct RoutinesTaskRow: View {
     let onInlineFocus: (RoutineInlineFocusTarget) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.taskMorphBackgroundTextOpacity) private var backgroundTextOpacity
     @FocusState private var isTitleFocused: Bool
@@ -77,11 +76,6 @@ struct RoutinesTaskRow: View {
     @State private var isEditingNotes = false
     @State private var isCommittingNotes = false
     @State private var didRequestInitialTitleFocus = false
-    @State private var badgeOutlineOpacity = 1.0
-    @State private var badgeFillScale: CGFloat = 0.5
-    @State private var badgeFillOpacity = 0.0
-    @State private var isCompletionCheckmarkPresented = false
-    @State private var reopeningCheckmarkOpacity = 1.0
 
     init(
         task: PeriodicTask,
@@ -175,8 +169,6 @@ struct RoutinesTaskRow: View {
         .onAppear {
             titleDraft = draftTitle
             notesDraft = visibleNotes
-            guard shouldPlayCompletionAnimation else { return }
-            startCompletionAnimation()
         }
         .task {
             guard requestsInitialTitleFocus,
@@ -192,38 +184,6 @@ struct RoutinesTaskRow: View {
             guard revision > 0 else { return }
             commitTitleAfterFocusUpdate()
             commitNotesAfterFocusUpdate()
-        }
-        .onChange(of: isAnimatingCompletion) { _, newValue in
-            if newValue, shouldPlayCompletionAnimation {
-                startCompletionAnimation()
-            } else if isCompleted == false {
-                var transaction = Transaction()
-                transaction.animation = nil
-                withTransaction(transaction) {
-                    isCompletionCheckmarkPresented = false
-                }
-            }
-        }
-        .onChange(of: isAnimatingReopening) { _, newValue in
-            guard newValue else { return }
-
-            isCompletionCheckmarkPresented = false
-
-            if reduceMotion {
-                withAnimation(.easeOut(duration: 0.12)) {
-                    reopeningCheckmarkOpacity = 0
-                    badgeOutlineOpacity = 1
-                }
-                return
-            }
-
-            reopeningCheckmarkOpacity = 1
-            badgeOutlineOpacity = 0.14
-
-            withAnimation(.easeOut(duration: 0.18)) {
-                reopeningCheckmarkOpacity = 0
-                badgeOutlineOpacity = 1
-            }
         }
         .onChange(of: draftTitle) { _, title in
             guard isTitleFocused == false, isEditingTitle == false else { return }
@@ -270,7 +230,7 @@ struct RoutinesTaskRow: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(TaskRowTapStyle())
                     .accessibilityFocused($isTitleAccessibilityFocused)
                     .accessibilityLabel("展开定期任务")
                 }
@@ -294,9 +254,9 @@ struct RoutinesTaskRow: View {
             }
             onToggleCompletion()
         } label: {
-                completionBadge
-                    .frame(width: 24, height: 24)
-                    .frame(width: 44, height: 44)
+            TaskCompletionMark(isChecked: (isCompleted || isAnimatingCompletion) && !isAnimatingReopening)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .contentShape(Rectangle())
@@ -577,100 +537,6 @@ struct RoutinesTaskRow: View {
         return isCompleted ? AppTheme.colors.body.opacity(0.45) : AppTheme.colors.title
     }
 
-    // MARK: - Completion badge
-
-    private var shouldPlayCompletionAnimation: Bool {
-        isAnimatingCompletion && isCompleted == false
-    }
-
-    private var completionBadge: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(AppTheme.colors.coral.opacity(0.14))
-                .scaleEffect(badgeFillScale)
-                .opacity(shouldPlayCompletionAnimation ? badgeFillOpacity : (isCompleted ? 0 : badgeFillOpacity))
-
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(
-                    ringColor,
-                    lineWidth: shouldPlayCompletionAnimation ? 1.4 : 1.2
-                )
-                .opacity(outlineOpacity)
-
-            if isCompleted || isCompletionCheckmarkPresented || isAnimatingReopening {
-                Image(systemName: "checkmark")
-                    .font(AppTheme.typography.sized(17, weight: .bold))
-                    .foregroundStyle(AppTheme.colors.coral)
-                    .transition(.symbolEffect(.drawOn))
-                    .opacity(isAnimatingReopening ? reopeningCheckmarkOpacity : 1)
-                    .offset(
-                        x: AppTheme.metrics.checkmarkVisualOffset.width,
-                        y: AppTheme.metrics.checkmarkVisualOffset.height
-                    )
-            }
-        }
-    }
-
-    private var ringColor: Color {
-        if isAnimatingReopening {
-            return AppTheme.colors.body.opacity(0.30)
-        }
-
-        if isCompleted {
-            return .clear
-        }
-
-        if shouldPlayCompletionAnimation {
-            return AppTheme.colors.body.opacity(0.32)
-        }
-
-        return AppTheme.colors.body.opacity(isDetailPresented ? 0.38 : 0.30)
-    }
-
-    private var outlineOpacity: Double {
-        if isAnimatingReopening { return badgeOutlineOpacity }
-        if isCompleted { return 0 }
-        if shouldPlayCompletionAnimation { return badgeOutlineOpacity }
-        return 1
-    }
-
-    private func startCompletionAnimation() {
-        badgeOutlineOpacity = 1
-        badgeFillScale = reduceMotion ? 0.96 : 0.76
-        badgeFillOpacity = reduceMotion ? 0.1 : 0.16
-        isCompletionCheckmarkPresented = false
-
-        withAnimation(.easeOut(duration: reduceMotion ? 0.12 : 0.08)) {
-            badgeOutlineOpacity = reduceMotion ? 0.16 : 0.12
-        }
-
-        Task { @MainActor in
-            if reduceMotion {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    badgeFillScale = 1
-                    badgeFillOpacity = 0
-                    isCompletionCheckmarkPresented = true
-                }
-                return
-            }
-
-            try? await Task.sleep(for: .milliseconds(36))
-            withAnimation(.smooth(duration: 0.20, extraBounce: 0)) {
-                badgeFillScale = 1.08
-                isCompletionCheckmarkPresented = true
-            }
-            withAnimation(.easeOut(duration: 0.12)) {
-                badgeFillOpacity = 0.20
-            }
-
-            try? await Task.sleep(for: .milliseconds(120))
-            withAnimation(.easeOut(duration: 0.22)) {
-                badgeFillScale = 1.28
-                badgeFillOpacity = 0
-                badgeOutlineOpacity = 0
-            }
-        }
-    }
 }
 
 private struct RoutinesInlineDetailView: View {

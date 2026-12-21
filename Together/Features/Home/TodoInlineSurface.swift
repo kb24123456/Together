@@ -15,6 +15,13 @@ private struct TodoClockMotion: View {
     }
 }
 
+enum TodoInlineLayout {
+    static let edgeInset: CGFloat = 16
+    static let cornerRadius = edgeInset + TaskAttributeToolbarMetrics.labelHeight / 2
+    static let hitSlop = (TaskAttributeToolbarMetrics.rowHeight - TaskAttributeToolbarMetrics.labelHeight) / 2
+    static let verticalInset = edgeInset - hitSlop
+}
+
 struct TodoInlineSurface: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -22,7 +29,7 @@ struct TodoInlineSurface: View {
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        let outline = RoundedRectangle(cornerRadius: AppTheme.radius.xl, style: .continuous)
+        let outline = RoundedRectangle(cornerRadius: TodoInlineLayout.cornerRadius, style: .continuous)
         let strong = reduceTransparency || contrast == .increased
         let dark = scheme == .dark
         outline

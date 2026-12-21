@@ -362,8 +362,8 @@ struct TaskDetailView: View {
         switch route {
         case .todo(let id):
             homeViewModel.dismissOperationError()
-            await homeViewModel.completeItem(id, trigger: .taskExpansion)
-            didComplete = homeViewModel.item(for: id)?.status == .completed
+            let saved = await homeViewModel.completeItem(id, trigger: .expandedControl)
+            didComplete = saved && homeViewModel.detailEntry(for: id)?.isCompleted == true
             if didComplete == false {
                 errorMessage = homeViewModel.operationErrorMessage ?? "任务状态更新失败，请重试。"
             }
@@ -552,7 +552,10 @@ private struct TodoTaskDetailEditor: View {
 
     private var completionButton: some View {
         Button(action: onComplete) {
-            TaskDetailCompletionMark()
+            TaskCompletionMark(
+                isChecked: entry.isCompleted || viewModel.isAnimatingCompletion(for: entry.itemID, on: viewModel.selectedDate),
+                size: 28
+            )
                 .frame(
                     width: TaskDetailEditorLayout.actionColumnWidth,
                     height: TaskDetailEditorLayout.actionColumnWidth
@@ -560,7 +563,8 @@ private struct TodoTaskDetailEditor: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(isClosing || isTitleEmpty)
+        .disabled(isTitleEmpty)
+        .allowsHitTesting(!isClosing)
         .accessibilityLabel("完成任务")
         .accessibilityHint("保存当前更改并完成任务")
     }
@@ -597,8 +601,7 @@ private struct TodoTaskDetailEditor: View {
                     : HomeInteractionFeedback.completion()
                 viewModel.toggleDetailDraftSubtask(subtask.id)
             } label: {
-                SubtaskCompletionMark(isCompleted: subtask.isCompleted)
-                    .frame(width: 20, height: 20)
+                TaskCompletionMark(isChecked: subtask.isCompleted, size: 20)
                     .frame(
                         width: TaskDetailEditorLayout.actionColumnWidth,
                         height: TaskDetailEditorLayout.actionColumnWidth
@@ -895,7 +898,10 @@ private struct PeriodicTaskDetailEditor: View {
 
     private var completionButton: some View {
         Button(action: onComplete) {
-            TaskDetailCompletionMark()
+            TaskCompletionMark(
+                isChecked: viewModel.isCompleted(task) || viewModel.isAnimatingCompletion(taskID: task.id),
+                size: 28
+            )
                 .frame(
                     width: TaskDetailEditorLayout.actionColumnWidth,
                     height: TaskDetailEditorLayout.actionColumnWidth
@@ -903,7 +909,8 @@ private struct PeriodicTaskDetailEditor: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(isClosing || isTitleEmpty)
+        .disabled(isTitleEmpty)
+        .allowsHitTesting(!isClosing)
         .accessibilityLabel("完成定期任务")
         .accessibilityHint("保存当前更改并完成本周期任务")
     }
@@ -949,14 +956,6 @@ private struct PeriodicTaskDetailEditor: View {
                 }
             }
         )
-    }
-}
-
-private struct TaskDetailCompletionMark: View {
-    var body: some View {
-        RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .strokeBorder(AppTheme.colors.body.opacity(0.30), lineWidth: 1.2)
-            .frame(width: 28, height: 28)
     }
 }
 

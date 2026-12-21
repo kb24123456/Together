@@ -35,6 +35,13 @@ struct GalleryContent {
         }
     }
 
+    // The SwiftData query can publish before the completion feedback has finished.
+    // Keep only tapped cards in place. Removals and unrelated updates still follow the query.
+    static func displaying(_ tasks: [GalleryTask], holding originals: [UUID: GalleryTask]) -> [GalleryTask] {
+        guard !originals.isEmpty else { return tasks }
+        return tasks.map { originals[$0.id] ?? $0 }
+    }
+
     var pageIDs: [UUID] { tasks.map(\.id) }
 }
 
@@ -52,6 +59,7 @@ struct ScreenshotGallery: View {
     @Environment(\.calendar) private var calendar
     @State private var registry = ScreenshotTileRegistry()
     @State private var scope: GalleryContent.Scope = .pending
+    @State private var completing: [UUID: GalleryTask] = [:]
     @State private var pendingScroll: GalleryScrollTarget? = .scopes
     @State private var completedScroll: GalleryScrollTarget? = .scopes
 
@@ -66,14 +74,15 @@ struct ScreenshotGallery: View {
     }
 
     private func gallery(_ tasks: [GalleryTask]) -> some View {
-        let content = GalleryContent(tasks: tasks, calendar: calendar, scope: scope)
+        let displayed = GalleryContent.displaying(tasks, holding: completing)
+        let content = GalleryContent(tasks: displayed, calendar: calendar, scope: scope)
         return ScreenshotGalleryCanvas(
-            content: content, registry: registry, viewModel: viewModel, selection: $scope,
+            content: content, registry: registry, viewModel: viewModel, completing: $completing, selection: $scope,
             scroll: scope == .pending ? $pendingScroll : $completedScroll,
             detailTransition: detailTransition, onOpen: onOpen
         )
         .onChange(of: scope) { _, _ in registry.visibleTiles.removeAll() }
-        .onChange(of: tasks, initial: true) { _, tasks in registry.update(tasks) }
+        .onChange(of: displayed, initial: true) { _, tasks in registry.update(tasks) }
     }
 }
 
@@ -170,6 +179,7 @@ private struct ScreenshotGalleryCanvas: View {
     let content: GalleryContent
     let registry: ScreenshotTileRegistry
     let viewModel: HomeViewModel
+    @Binding var completing: [UUID: GalleryTask]
     @Binding var selection: GalleryContent.Scope
     @Binding var scroll: GalleryScrollTarget?
     @Environment(\.screenshotPeek) private var peek
@@ -352,10 +362,14 @@ private struct ScreenshotGalleryCanvas: View {
                     }
                     Button("删除待办和截图", systemImage: "trash", role: .destructive) { deleting = entry }
                 }
-            ScreenshotTaskCaption(entry: entry, schedule: done ? "" : schedule(item), detailTransition: detailTransition,
-                                  toggle: { toggle(entry) }, open: { showTask(entry) })
+            ScreenshotTaskCaption(
+                entry: entry, schedule: done ? "" : schedule(item), detailTransition: detailTransition,
+                isCompleting: viewModel.isAnimatingCompletion(for: item.id, on: viewModel.selectedDate),
+                toggle: { toggle(entry) }, open: { showTask(entry) }
+            )
         }
         .buttonStyle(.plain)
+        .allowsHitTesting(completing[item.id] == nil)
     }
 
     private func showTask(_ entry: GalleryTask) {
@@ -381,8 +395,18 @@ private struct ScreenshotGalleryCanvas: View {
     }
 
     private func toggle(_ entry: GalleryTask) {
-        HomeInteractionFeedback.selection()
-        Task { await viewModel.completeItem(entry.id, trigger: .taskExpansion) }
+        guard completing[entry.id] == nil else { return }
+        if entry.completed {
+            HomeInteractionFeedback.selection()
+            Task { await viewModel.completeItem(entry.id, trigger: .taskExpansion) }
+            return
+        }
+        HomeInteractionFeedback.completion()
+        completing[entry.id] = entry
+        Task {
+            await viewModel.completeItem(entry.id, trigger: .expandedControl)
+            completing[entry.id] = nil
+        }
     }
 
     private func dayName(_ date: Date) -> String {
@@ -405,6 +429,7 @@ private struct ScreenshotTaskCaption: View {
     let entry: GalleryTask
     let schedule: String
     var detailTransition: Namespace.ID?
+    let isCompleting: Bool
     let toggle: () -> Void
     let open: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -442,7 +467,7 @@ private struct ScreenshotTaskCaption: View {
 
             if !done {
                 Button(action: toggle) {
-                    TaskCompletionOutline()
+                    TaskCompletionMark(isChecked: isCompleting)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }

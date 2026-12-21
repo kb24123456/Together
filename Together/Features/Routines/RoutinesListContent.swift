@@ -347,6 +347,7 @@ struct RoutinesListContent: View {
                         alignment: .top
                     )
                 }
+                .modifier(TaskSwipeContainer())
                 .safeAreaPadding(.bottom, 0)
                 .scrollIndicators(.hidden)
                 .applySoftScrollEdgeTransition()
@@ -483,12 +484,14 @@ struct RoutinesListContent: View {
             )
         )
         .modifier(
-            RoutineSwipeActionsModifier(
-                isEnabled: true,
+            TaskRowSwipeActions(
+                id: task.id,
+                isEnabled: !viewModel.isAnimatingCompletion(taskID: task.id)
+                    && !viewModel.isAnimatingReopening(taskID: task.id),
                 canDelete: viewModel.canDeletePeriodicTask(task),
-                deferTitle: viewModel.primaryDeferTitle,
-                deferAccessibilityTitle: viewModel.primaryDeferAccessibilityTitle,
-                onDefer: {
+                snoozeTitle: viewModel.primaryDeferTitle,
+                snoozeAccessibilityTitle: viewModel.primaryDeferAccessibilityTitle,
+                onSnooze: {
                     HomeInteractionFeedback.selection()
                     Task {
                         await viewModel.deferTaskUntilNextWorkday(taskID: task.id)
@@ -722,42 +725,6 @@ struct RoutinesListContent: View {
 
     private var taskRowsPresented: Bool {
         cycleAwaitingReveal != displayedCycle
-    }
-}
-
-private struct RoutineSwipeActionsModifier: ViewModifier {
-    let isEnabled: Bool
-    let canDelete: Bool
-    let deferTitle: String
-    let deferAccessibilityTitle: String
-    let onDefer: () -> Void
-    let onDelete: () -> Void
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if isEnabled {
-            content
-                .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                    Button {
-                        onDefer()
-                    } label: {
-                        Label(deferTitle, systemImage: "calendar.badge.clock")
-                    }
-                    .accessibilityLabel(deferAccessibilityTitle)
-                    .tint(AppTheme.colors.sky)
-
-                    if canDelete {
-                        Button(role: .destructive) {
-                            onDelete()
-                        } label: {
-                            Label("删除", systemImage: "trash")
-                        }
-                        .tint(AppTheme.colors.danger)
-                    }
-                }
-        } else {
-            content
-        }
     }
 }
 

@@ -423,8 +423,7 @@ struct TaskCreationView: View {
                 subtask.isCompleted ? HomeInteractionFeedback.selection() : HomeInteractionFeedback.completion()
                 homeViewModel.toggleDetailDraftSubtask(subtask.id)
             } label: {
-                SubtaskCompletionMark(isCompleted: subtask.isCompleted)
-                    .frame(width: 20, height: 20)
+                TaskCompletionMark(isChecked: subtask.isCompleted, size: 20)
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)

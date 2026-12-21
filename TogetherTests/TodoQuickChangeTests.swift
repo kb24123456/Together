@@ -6,6 +6,27 @@ import Testing
 @MainActor
 @Suite("待办行内快捷操作")
 struct TodoQuickChangeTests {
+    @Test func inlinePillsShareTheSurfaceCornerInsetAndKeepTheirHitTargets() {
+        let radius = TaskAttributeToolbarMetrics.labelHeight / 2
+        let hitRadius = TaskAttributeToolbarMetrics.rowHeight / 2
+        #expect(hitRadius >= 22)
+        #expect(TodoInlineLayout.edgeInset == 16)
+        #expect(TodoInlineLayout.cornerRadius == 33)
+        #expect(TodoInlineLayout.edgeInset + radius == TodoInlineLayout.cornerRadius)
+        #expect(TodoInlineLayout.verticalInset + hitRadius == TodoInlineLayout.cornerRadius)
+        #expect(TodoInlineLayout.edgeInset - TodoInlineLayout.hitSlop == TodoInlineLayout.verticalInset)
+    }
+
+    @Test func footerFocusTracksDisclosureDepthWithABoundedDuration() {
+        let short = TodoDisclosureMotion.focusDuration(subtaskCount: 0)
+        let medium = TodoDisclosureMotion.focusDuration(subtaskCount: 3)
+        let long = TodoDisclosureMotion.focusDuration(subtaskCount: 6)
+        #expect(short < medium)
+        #expect(medium == TodoDisclosureMotion.openDuration)
+        #expect(medium < long)
+        #expect(TodoDisclosureMotion.focusDuration(subtaskCount: 1_000) == long)
+    }
+
     @Test func disclosureRetainsNoteAndOnlyReplacesSummary() {
         let summary = "子任务 3/3"
         for notes in [" 联系客户 ", String(repeating: "很长的备注", count: 40)] {

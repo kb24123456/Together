@@ -51,8 +51,45 @@ struct TodoDisclosureScrollBehavior: ScrollTargetBehavior {
 
 struct TodoQuickActions: View {
     let entry: HomeTimelineEntry
-    let draft: TaskDraft
+    let draft: TaskDraft?
     let viewModel: HomeViewModel
+    let onChange: (TodoQuickChange) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let draft {
+                TodoQuickContent(entry: entry, draft: draft, onChange: onChange)
+                    .transition(reduceMotion ? .identity : .todoDisclosure())
+            }
+
+            // Keep the timing boundary mounted in both directions. Only
+            // insertion and removal change the footer animation, never edits.
+            VStack(spacing: 0) {
+                if let draft {
+                    HomeTaskAttributeFooter(
+                        entry: entry, viewModel: viewModel, isExpanded: true,
+                        allowsZoomTransition: true, draft: draft, onQuickChange: onChange
+                    )
+                    .padding(.top, AppTheme.hierarchy.spacing.inline)
+                    .transition(reduceMotion ? .identity : .todoDisclosure(footer: true))
+                }
+            }
+            .transaction(value: draft != nil) { transaction in
+                guard !reduceMotion, !transaction.disablesAnimations, transaction.animation != nil else { return }
+                transaction.animation = TodoDisclosureMotion.footerAnimation(
+                    opening: draft != nil, subtaskCount: draft?.subtasks.count ?? 0
+                )
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(TodoDisclosureMask(expanded: draft != nil))
+    }
+}
+
+private struct TodoQuickContent: View {
+    let entry: HomeTimelineEntry
+    let draft: TaskDraft
     let onChange: (TodoQuickChange) -> Void
     @Environment(\.taskScreenshots) private var screenshots
 
@@ -76,12 +113,6 @@ struct TodoQuickActions: View {
                 }
                 .padding(.top, index == 0 ? AppTheme.hierarchy.spacing.inline : 0)
             }
-
-            HomeTaskAttributeFooter(
-                entry: entry, viewModel: viewModel, isExpanded: true,
-                allowsZoomTransition: true, draft: draft, onQuickChange: onChange
-            )
-            .padding(.top, AppTheme.hierarchy.spacing.inline)
         }
     }
 }
@@ -98,8 +129,7 @@ private struct TodoQuickSubtask: View {
             toggle()
         } label: {
             HStack(spacing: AppTheme.spacing.sm) {
-                SubtaskCompletionMark(isCompleted: subtask.isCompleted)
-                    .frame(width: 20, height: 20)
+                TaskCompletionMark(isChecked: subtask.isCompleted, size: 20)
                     .frame(width: HomeInlineTaskLayoutMetrics.checkboxSize)
                 Text(subtask.title)
                     .font(AppTheme.typography.scaled(15, weight: .medium, relativeTo: .body))

@@ -212,8 +212,7 @@ struct HomeInlineTaskDetailCard: View {
                     : HomeInteractionFeedback.completion()
                 viewModel.toggleDetailDraftSubtask(subtask.id)
             } label: {
-                SubtaskCompletionMark(isCompleted: subtask.isCompleted)
-                    .frame(width: 20, height: 20)
+                TaskCompletionMark(isChecked: subtask.isCompleted, size: 20)
                     .frame(width: 44, height: 44, alignment: .center)
             }
             .padding(.horizontal, -8)
@@ -522,7 +521,7 @@ struct HomeTaskAttributeFooter: View {
                     }
                     .fixedSize(horizontal: true, vertical: false)
                 }
-                .padding(.trailing, -5) // Align the 34pt mark, keeping its full 44pt hit area.
+                .padding(.trailing, -TodoInlineLayout.hitSlop)
             } else {
                 TaskAttributeAdaptiveRail {
                     scheduleControls
@@ -531,7 +530,7 @@ struct HomeTaskAttributeFooter: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, HomeInlineTaskLayoutMetrics.expandedAttributeLeadingInset)
+        .padding(.leading, onQuickChange == nil ? HomeInlineTaskLayoutMetrics.expandedAttributeLeadingInset : 0)
     }
 
     @ViewBuilder
@@ -600,8 +599,9 @@ struct HomeTaskAttributeFooter: View {
 
         if canShowFollowButton {
             Button {
+                let next = !isFollowed
                 HomeInteractionFeedback.selection()
-                Task { await viewModel.toggleTaskFollow(entry.itemID) }
+                Task { await viewModel.setTaskFollowed(entry.itemID, isFollowed: next) }
             } label: {
                 TaskAttributeLabel(
                     title: "",
@@ -615,6 +615,7 @@ struct HomeTaskAttributeFooter: View {
             }
             .buttonStyle(TaskMorphAttributeButtonStyle())
             .disabled(viewModel.isUpdatingTaskFollow(entry.itemID))
+            .accessibilityIdentifier("together.todo.followToggle")
             .accessibilityLabel(isFollowed ? "已关注" : "关注任务")
             .accessibilityValue(isFollowed ? "已开启" : "已关闭")
             .accessibilityHint(isFollowed ? "轻点取消关注" : "轻点在实时活动中关注此任务")
@@ -723,33 +724,4 @@ struct HomeTaskAttributeFooter: View {
         self.latestScheduleDraft = nil
     }
 
-}
-
-struct SubtaskCompletionMark: View {
-    let isCompleted: Bool
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(
-                    isCompleted ? Color.clear : AppTheme.colors.body.opacity(0.34),
-                    lineWidth: 1.1
-                )
-
-            if isCompleted {
-                Image(systemName: "checkmark")
-                    .font(AppTheme.typography.sized(13, weight: .bold))
-                    .foregroundStyle(AppTheme.colors.coral)
-                    .transition(.symbolEffect(.drawOn))
-            }
-        }
-        .animation(
-            reduceMotion
-                ? .easeInOut(duration: 0.12)
-                : .smooth(duration: 0.20, extraBounce: 0),
-            value: isCompleted
-        )
-    }
 }

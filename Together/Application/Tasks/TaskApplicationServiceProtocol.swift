@@ -31,6 +31,7 @@ protocol TaskApplicationServiceProtocol: Sendable {
         actorID: UUID,
         referenceDate: Date
     ) async throws -> Item
+    func reopenTask(in spaceID: UUID, taskID: UUID, actorID: UUID, referenceDate: Date) async throws -> Item
     func completeTask(
         in spaceID: UUID,
         taskID: UUID,

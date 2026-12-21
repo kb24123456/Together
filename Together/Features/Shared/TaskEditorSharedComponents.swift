@@ -172,7 +172,8 @@ struct TaskAttributeLabel: View {
             tint ?? foregroundColor
         )
         .padding(.horizontal, isCircular ? 0 : horizontalPadding)
-        .frame(width: isCircular ? 34 : nil, height: 34)
+        .frame(width: isCircular ? TaskAttributeToolbarMetrics.labelHeight : nil,
+               height: TaskAttributeToolbarMetrics.labelHeight)
         .frame(maxWidth: fillsAvailableWidth && isCircular == false ? .infinity : nil)
         .background {
             if !usesFollowMascot {
@@ -196,7 +197,7 @@ struct TaskAttributeLabel: View {
                 .accessibilityHidden(true)
         } else if usesFollowMascot {
             TaskFollowMascotView(colorScheme: colorScheme, isMuted: !isConfigured)
-                .frame(width: 34, height: 34)
+                .frame(width: TaskAttributeToolbarMetrics.labelHeight, height: TaskAttributeToolbarMetrics.labelHeight)
                 .accessibilityHidden(true)
         } else {
             systemIconView
@@ -1677,6 +1678,7 @@ enum TaskAttributeValueText {
 
 enum TaskAttributeToolbarMetrics {
     static let rowHeight: CGFloat = 44
+    static let labelHeight: CGFloat = 34
     static let horizontalSpacing: CGFloat = 2
 }
 

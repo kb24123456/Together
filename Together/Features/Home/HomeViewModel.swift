@@ -155,6 +155,9 @@ final class HomeViewModel {
     var externalRouteErrorMessage: String?
     /// Transient UI feedback for a successful local completion, independent of reloads and sync.
     private(set) var completionFeedbackRevision: UInt64 = 0
+    /// Only a saved check in the todo list can start a count lift.
+    private(set) var inlineCompletionRevision: UInt64 = 0
+    private(set) var settledInlineCompletionRevision: UInt64 = 0
     /// Emitted by confirmed detail edits and quick actions; the presenter consumes it once.
     private(set) var updateFeedback: TaskUpdateFeedback?
     @ObservationIgnored private var updateFeedbackGeneration: UInt64 = 0
@@ -703,10 +706,10 @@ final class HomeViewModel {
 
             if reason.animatesItemChanges && (hasBaseline || !nextInsertedIDs.isEmpty) {
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-                    items = fetchedItems
+                    items = preservingCompletionFeedback(in: fetchedItems)
                 }
             } else {
-                items = fetchedItems
+                items = preservingCompletionFeedback(in: fetchedItems)
             }
             insertedItemIDs = persistedInsertedIDs.union(nextInsertedIDs).union(arrivedIDs)
             if isBatchSelecting, isBatchProcessing == false {
@@ -893,6 +896,7 @@ final class HomeViewModel {
 
     func isUpdatingTimelineItem(_ id: UUID) -> Bool {
         quickQueues[id] != nil || isUpdatingTaskFollow(id)
+            || completingOccurrenceKeys.contains { $0.itemID == id }
     }
 
     func timelineDraft(for id: UUID) -> TaskDraft? {
@@ -952,19 +956,19 @@ final class HomeViewModel {
         taskFollowMutationIDs.contains(itemID)
     }
 
-    func toggleTaskFollow(_ itemID: UUID) async {
+    func setTaskFollowed(_ itemID: UUID, isFollowed nextIsFollowed: Bool) async {
         await waitForQuickChanges(for: itemID)
         guard
             !isUpdatingTaskFollow(itemID),
             let spaceID = sessionStore.currentSpace?.id,
             let actorID = sessionStore.currentUser?.id,
             let original = item(for: itemID),
+            original.isFollowed != nextIsFollowed,
             original.repeatRule == nil,
             original.status != .completed,
             original.completedAt == nil
         else { return }
 
-        let nextIsFollowed = original.isFollowed == false
         var optimistic = original
         optimistic.isFollowed = nextIsFollowed
         optimistic.followedAt = nextIsFollowed ? .now : nil
@@ -1130,15 +1134,29 @@ final class HomeViewModel {
                 referenceDate: referenceDate
             )
             let didCompleteTimelineItem = isTimelineCompleted(saved, on: referenceDate)
+            var inlineRevision: UInt64?
             if wasCompleted == false, didCompleteTimelineItem, saved.id == itemID {
                 completionFeedbackRevision &+= 1
+                if case .inlineControl = trigger, spaceID == sessionStore.currentSpace?.id,
+                   let completedAt = saved.completedAt, calendar.isDateInToday(completedAt) {
+                    inlineCompletionRevision &+= 1
+                    inlineRevision = inlineCompletionRevision
+                }
             }
             switch trigger {
             case .inlineControl:
                 if didCompleteTimelineItem {
                     animatingCompletionOccurrenceKeys.insert(occurrenceKey)
-                    // Let Draw On finish, then hold the completed mark briefly before migration.
-                    try? await Task.sleep(for: .milliseconds(680))
+                    let moveRowAt = ContinuousClock.now + .milliseconds(680)
+                    if let inlineRevision {
+                        try? await Task.sleep(for: .milliseconds(500))
+                        // Only the last stroke in a burst needs to read the new totals.
+                        if inlineRevision == inlineCompletionRevision {
+                            await refreshCompletionCounts()
+                            settledInlineCompletionRevision = inlineRevision
+                        }
+                    }
+                    try? await Task.sleep(until: moveRowAt, clock: .continuous)
                     withAnimation(.smooth(duration: 0.28, extraBounce: 0)) {
                         replaceItemPreservingOrder(saved)
                     }
@@ -1189,7 +1207,7 @@ final class HomeViewModel {
                 }
             }
             emitTaskMutation(spaceID: spaceID)
-            await reconcileHomeItems(spaceID: spaceID)
+            await reconcileHomeItems(spaceID: spaceID, refreshCounts: inlineRevision == nil)
             return true
         } catch {
             presentOperationError("任务状态更新失败，请重试。")
@@ -1294,6 +1312,19 @@ final class HomeViewModel {
         }
     }
 
+    func restoreCompletedItem(_ item: Item) async throws {
+        guard let spaceID = sessionStore.currentSpace?.id, item.spaceID == spaceID,
+              let actorID = sessionStore.currentUser?.id else { throw RepositoryError.notFound }
+        let restored = try await taskApplicationService.reopenTask(
+            in: spaceID, taskID: item.id, actorID: actorID, referenceDate: item.completedAt ?? .now
+        )
+        guard sessionStore.currentSpace?.id == spaceID else { return }
+        replaceItemPreservingOrder(restored)
+        emitTaskMutation(spaceID: spaceID)
+        await refreshCompletionCounts()
+        reloadRevision += 1
+    }
+
     func loadCompletedItems(_ scope: HomeCompletionScope) async throws -> [Item] {
         guard let spaceID = sessionStore.currentSpace?.id else { return [] }
         let bounds = scope.range.bounds(for: .now, calendar: calendar)
@@ -1311,7 +1342,7 @@ final class HomeViewModel {
         return items.sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
     }
 
-    private func refreshCompletionCounts() async {
+    func refreshCompletionCounts() async {
         guard let spaceID = sessionStore.currentSpace?.id else { return }
         completionCountRevision &+= 1
         let revision = completionCountRevision
@@ -1621,7 +1652,20 @@ final class HomeViewModel {
         }
     }
 
-    private func reconcileHomeItems(spaceID: UUID) async {
+    // Another task can finish and reload the repository during this row's feedback window.
+    // Only defer the visible change for rows still present in the same space.
+    private func preservingCompletionFeedback(in fetched: [Item]) -> [Item] {
+        guard !animatingCompletionOccurrenceKeys.isEmpty else { return fetched }
+        let ids = Set(animatingCompletionOccurrenceKeys.map(\.itemID))
+        return fetched.map { updated in
+            guard ids.contains(updated.id),
+                  let current = items.first(where: { $0.id == updated.id && $0.spaceID == updated.spaceID }),
+                  !isTimelineCompleted(current), isTimelineCompleted(updated) else { return updated }
+            return current
+        }
+    }
+
+    private func reconcileHomeItems(spaceID: UUID, refreshCounts: Bool) async {
         let completedRange = CompletedTaskRange.today.bounds(for: .now, calendar: calendar)
         guard let fetchedItems = try? await itemRepository.fetchHomeItems(
             spaceID: spaceID,
@@ -1632,9 +1676,9 @@ final class HomeViewModel {
         var transaction = Transaction()
         transaction.animation = nil
         withTransaction(transaction) {
-            items = fetchedItems
+            items = preservingCompletionFeedback(in: fetchedItems)
         }
-        await refreshCompletionCounts()
+        if refreshCounts { await refreshCompletionCounts() }
         reloadRevision += 1
     }
 

@@ -277,23 +277,16 @@ final class CompletedHistoryViewModel {
         }
     }
 
-    func restore(_ item: Item) async {
-        guard let actorID = sessionStore.currentUser?.id else { return }
-
-        do {
-            let restored = try await itemRepository.markIncomplete(
-                itemID: item.id,
-                actorID: actorID,
-                referenceDate: item.completedAt ?? .now
-            )
-            items.removeAll { $0.id == restored.id }
-            canLoadMore = true
-            if let spaceID = restored.spaceID ?? sessionStore.currentSpace?.id {
-                onTaskMutated?(spaceID)
-            }
-        } catch {
-            return
-        }
+    func restore(_ item: Item) async throws {
+        guard let actorID = sessionStore.currentUser?.id,
+              let spaceID = sessionStore.currentSpace?.id, item.spaceID == spaceID
+        else { throw RepositoryError.notFound }
+        let restored = try await taskApplicationService.reopenTask(
+            in: spaceID, taskID: item.id, actorID: actorID, referenceDate: item.completedAt ?? .now
+        )
+        items.removeAll { $0.id == restored.id }
+        onTaskMutated?(spaceID)
+        if items.isEmpty, canLoadMore { await reload() }
     }
 
     func delete(_ item: Item) async {

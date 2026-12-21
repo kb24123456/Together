@@ -4,6 +4,7 @@ struct CompletedHistoryView: View {
     @State private var viewModel: CompletedHistoryViewModel
     @State private var isPreciseFilterPresented = false
     @State private var didRunInitialLoad = false
+    @State private var reviewRoute: ReviewRoute?
 
     init(viewModel: CompletedHistoryViewModel) {
         self._viewModel = State(initialValue: viewModel)
@@ -29,16 +30,16 @@ struct CompletedHistoryView: View {
                     sectionHeader(section.title)
 
                     ForEach(section.items) { item in
-                        NavigationLink(value: ReviewRoute(itemID: item.id, title: item.title)) {
-                            CompletedTaskRow(
-                                item: item,
-                                subtitle: viewModel.subtitle(for: item),
-                                trailingText: trailingText(for: item),
-                                showsArchivedDate: viewModel.isArchived(item),
-                                archivedDateText: viewModel.archivedDateText(for: item)
-                            )
-                        }
-                        .buttonStyle(.plain)
+                        CompletedTaskRow(
+                            item: item,
+                            subtitle: viewModel.subtitle(for: item),
+                            trailingText: trailingText(for: item),
+                            showsArchivedDate: viewModel.isArchived(item),
+                            archivedDateText: viewModel.archivedDateText(for: item),
+                            onRestore: { try await viewModel.restore(item) },
+                            onReview: { reviewRoute = ReviewRoute(itemID: item.id, title: item.title) },
+                            onDelete: { Task { await viewModel.delete(item) } }
+                        )
                         .listRowInsets(
                             EdgeInsets(
                                 top: AppTheme.spacing.sm,
@@ -51,34 +52,6 @@ struct CompletedHistoryView: View {
                         .listRowSeparator(.hidden)
                         .task {
                             await viewModel.loadMoreIfNeeded(currentItem: item)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button("恢复", systemImage: "arrow.uturn.backward.circle") {
-                                Task {
-                                    await viewModel.restore(item)
-                                }
-                            }
-                            .tint(AppTheme.colors.selectionTint)
-
-                            Button("删除", systemImage: "trash") {
-                                Task {
-                                    await viewModel.delete(item)
-                                }
-                            }
-                            .tint(AppTheme.colors.danger)
-                        }
-                        .contextMenu {
-                            Button("恢复", systemImage: "arrow.uturn.backward.circle") {
-                                Task {
-                                    await viewModel.restore(item)
-                                }
-                            }
-
-                            Button("删除", systemImage: "trash", role: .destructive) {
-                                Task {
-                                    await viewModel.delete(item)
-                                }
-                            }
                         }
                     }
                 }
@@ -110,7 +83,7 @@ struct CompletedHistoryView: View {
             }
         }
         .searchable(text: $bindableViewModel.searchText, prompt: "搜索")
-        .navigationDestination(for: ReviewRoute.self) { route in
+        .navigationDestination(item: $reviewRoute) { route in
             TaskLifecycleReviewView(
                 itemID: route.itemID,
                 fallbackTitle: route.title,
@@ -513,53 +486,104 @@ struct CompletedTaskRow: View {
     let trailingText: String
     let showsArchivedDate: Bool
     let archivedDateText: String
+    let onRestore: () async throws -> Void
+    var onReview: (() -> Void)?
+    var onDelete: (() -> Void)?
+    @State private var restoring = false
+    @State private var restoreFailed = false
 
     var body: some View {
         HStack(alignment: .top, spacing: AppTheme.spacing.md) {
-            Image(systemName: "checkmark")
-                .font(AppTheme.typography.sized(17, weight: .bold))
-                .foregroundStyle(AppTheme.colors.coral)
-                .offset(
-                    x: AppTheme.metrics.checkmarkVisualOffset.width,
-                    y: AppTheme.metrics.checkmarkVisualOffset.height
-                )
-                .frame(width: 24, height: 24)
-
-            VStack(alignment: .leading, spacing: AppTheme.spacing.xs) {
-                HStack(alignment: .firstTextBaseline, spacing: AppTheme.spacing.md) {
-                    VStack(alignment: .leading, spacing: AppTheme.spacing.xs) {
-                        Text(item.title)
-                            .font(AppTheme.typography.sized(18, weight: .bold))
-                            .foregroundStyle(AppTheme.colors.title)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.78)
-                            .allowsTightening(true)
-
-                        Text(subtitle)
-                            .font(AppTheme.typography.textStyle(.caption1, weight: .medium))
-                            .foregroundStyle(AppTheme.colors.body.opacity(0.52))
-                            .lineLimit(2)
-
-                        if showsArchivedDate {
-                            Text("归档 \(archivedDateText)")
-                                .font(AppTheme.typography.textStyle(.caption2, weight: .medium))
-                                .foregroundStyle(AppTheme.colors.body.opacity(0.44))
-                        }
-                    }
-
-                    Spacer(minLength: 0)
-
-                    Text(trailingText)
-                        .font(AppTheme.typography.sized(17, weight: .bold))
-                        .foregroundStyle(AppTheme.colors.body.opacity(0.34))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.72)
-                }
+            Button(action: restore) {
+                TaskCompletionMark(isChecked: true)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
-            .padding(.top, 2)
+            .buttonStyle(.plain)
+            .padding(.leading, -10)
+            .padding(.trailing, -10)
+            .accessibilityLabel("恢复待办，\(item.title)")
+            .accessibilityIdentifier("together.completed.restore.\(item.id)")
+
+            if let onReview {
+                Button(action: onReview) {
+                    HStack(spacing: AppTheme.spacing.sm) {
+                        details
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("查看任务履历")
+            } else {
+                details
+            }
         }
         .padding(.vertical, AppTheme.spacing.xs)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(action: restore) { Image(systemName: "arrow.uturn.backward.circle") }
+                .accessibilityLabel("恢复待办")
+                .tint(AppTheme.colors.selectionTint)
+            if let onDelete {
+                Button(action: onDelete) { TaskSwipeImages.delete }
+                    .accessibilityLabel("删除")
+                    .tint(AppTheme.colors.danger)
+            }
+        }
+        .contextMenu {
+            Button("恢复待办", systemImage: "arrow.uturn.backward.circle", action: restore)
+            if let onDelete {
+                Button("删除", systemImage: "trash", role: .destructive, action: onDelete)
+            }
+        }
+        .disabled(restoring)
+        .alert("恢复失败，请重试", isPresented: $restoreFailed) {
+            Button("好", role: .cancel) {}
+        }
+    }
+
+    private func restore() {
+        guard !restoring else { return }
+        restoring = true
+        HomeInteractionFeedback.selection()
+        Task {
+            defer { restoring = false }
+            do { try await onRestore() }
+            catch { restoreFailed = true }
+        }
+    }
+
+    private var details: some View {
+        HStack(alignment: .firstTextBaseline, spacing: AppTheme.spacing.md) {
+            VStack(alignment: .leading, spacing: AppTheme.spacing.xs) {
+                Text(item.title)
+                    .font(AppTheme.typography.sized(18, weight: .bold))
+                    .foregroundStyle(AppTheme.colors.title)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.78)
+                    .allowsTightening(true)
+                Text(subtitle)
+                    .font(AppTheme.typography.textStyle(.caption1, weight: .medium))
+                    .foregroundStyle(AppTheme.colors.body.opacity(0.52))
+                    .lineLimit(2)
+                if showsArchivedDate {
+                    Text("归档 \(archivedDateText)")
+                        .font(AppTheme.typography.textStyle(.caption2, weight: .medium))
+                        .foregroundStyle(AppTheme.colors.body.opacity(0.44))
+                }
+            }
+            Spacer(minLength: 0)
+            Text(trailingText)
+                .font(AppTheme.typography.sized(17, weight: .bold))
+                .foregroundStyle(AppTheme.colors.body.opacity(0.34))
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+        }
+        .padding(.top, 2)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.title) · \(trailingText)")

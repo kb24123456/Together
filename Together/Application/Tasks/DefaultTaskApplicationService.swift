@@ -274,24 +274,8 @@ actor DefaultTaskApplicationService: TaskApplicationServiceProtocol {
         referenceDate: Date
     ) async throws -> Item {
         let existing = try await existingTask(in: spaceID, taskID: taskID, includingCompletedHistory: true)
-        let isCompletedOnReferenceDate = existing.isCompleted(on: referenceDate, calendar: calendar)
-
-        if isCompletedOnReferenceDate || existing.status == .completed || (existing.repeatRule == nil && existing.completedAt != nil) {
-            let saved = try await itemRepository.markIncomplete(
-                itemID: taskID,
-                actorID: actorID,
-                referenceDate: referenceDate
-            )
-            await syncCoordinator.recordLocalChange(
-                SyncChange(
-                    entityKind: .task,
-                    operation: .upsert,
-                    recordID: saved.id,
-                    spaceID: spaceID
-                )
-            )
-            await syncReminderState(for: saved, in: spaceID)
-            return saved
+        if canReopen(existing, on: referenceDate) {
+            return try await reopen(existing, in: spaceID, actorID: actorID, referenceDate: referenceDate)
         }
 
         return try await completeTask(
@@ -300,6 +284,29 @@ actor DefaultTaskApplicationService: TaskApplicationServiceProtocol {
             actorID: actorID,
             referenceDate: referenceDate
         )
+    }
+
+    // A stale completion record must never toggle an already restored task back to done.
+    func reopenTask(in spaceID: UUID, taskID: UUID, actorID: UUID, referenceDate: Date) async throws -> Item {
+        let item = try await existingTask(in: spaceID, taskID: taskID, includingCompletedHistory: true)
+        guard canReopen(item, on: referenceDate) else { return item }
+        return try await reopen(item, in: spaceID, actorID: actorID, referenceDate: referenceDate)
+    }
+
+    private func canReopen(_ item: Item, on referenceDate: Date) -> Bool {
+        item.status == .completed || (item.repeatRule == nil && item.completedAt != nil)
+            || item.isCompleted(on: referenceDate, calendar: calendar)
+    }
+
+    private func reopen(_ item: Item, in spaceID: UUID, actorID: UUID, referenceDate: Date) async throws -> Item {
+        let saved = try await itemRepository.markIncomplete(
+            itemID: item.id, actorID: actorID, referenceDate: referenceDate
+        )
+        await syncCoordinator.recordLocalChange(
+            SyncChange(entityKind: .task, operation: .upsert, recordID: saved.id, spaceID: spaceID)
+        )
+        await syncReminderState(for: saved, in: spaceID)
+        return saved
     }
 
     func completeTask(

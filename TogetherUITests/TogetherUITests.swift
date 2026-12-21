@@ -66,6 +66,77 @@ final class TogetherUITests: XCTestCase {
     }
 
     @MainActor
+    func testRightDragEndingInsideTitleOnlyRevealsSnoozeAndDelete() throws {
+        try checkTaskSwipe(right: true, actions: ["snooze", "delete"])
+    }
+
+    @MainActor
+    func testLeftDragEndingInsideTitleOnlyRevealsUrgencyAndFollow() throws {
+        try checkTaskSwipe(right: false, actions: ["urgent", "follow"])
+    }
+
+    @MainActor
+    private func checkTaskSwipe(right: Bool, actions: [String]) throws {
+        let app = XCUIApplication()
+        app.launch()
+        let row = app.buttons.matching(NSPredicate(format: "label == %@", "展开任务")).firstMatch
+        try XCTSkipUnless(row.wait(for: \.isHittable, toEqual: true, timeout: 10), "需要可见的普通待办")
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: right ? 0.15 : 0.85, dy: 0.5))
+        let end = row.coordinate(withNormalizedOffset: CGVector(dx: right ? 0.85 : 0.15, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        for name in actions {
+            let button = app.buttons["together.swipe.\(name)"]
+            XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 3))
+            XCTAssertEqual(button.staticTexts.count, 0)
+            if !right {
+                XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+                XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+            }
+            switch name {
+            case "snooze":
+                XCTAssertTrue(button.label.hasPrefix("推迟到") && button.label.contains("年"))
+            case "delete":
+                XCTAssertEqual(button.label, "删除")
+            case "urgent":
+                XCTAssertTrue(["设为紧急", "取消紧急"].contains(button.label))
+            case "follow":
+                XCTAssertTrue(["关注任务", "取消关注"].contains(button.label))
+            default:
+                XCTFail("未知滑动操作 \(name)")
+            }
+        }
+        if !right {
+            let follow = app.buttons["together.swipe.follow"]
+            let urgent = app.buttons["together.swipe.urgent"]
+            XCTAssertLessThanOrEqual(follow.frame.maxX, urgent.frame.minX)
+            // Reverse over the same row without tapping either action.
+            let point = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: 60, dy: follow.frame.midY))
+            let endPoint = point.withOffset(CGVector(dx: min(220, app.frame.width - 90), dy: 0))
+            point.press(forDuration: 0.05, thenDragTo: endPoint, withVelocity: .fast, thenHoldForDuration: 0.2)
+            XCTAssertTrue(follow.waitForNonExistence(timeout: 2))
+            XCTAssertFalse(urgent.exists)
+            let snooze = app.buttons["together.swipe.snooze"]
+            XCTAssertFalse(snooze.waitForExistence(timeout: 0.5) && snooze.isHittable)
+            let delete = app.buttons["together.swipe.delete"]
+            XCTAssertFalse(delete.exists && delete.isHittable)
+            // The row must also keep receiving events after the first movement
+            // of a slow drag, including after closing a previous reveal.
+            endPoint.press(forDuration: 0.05, thenDragTo: point, withVelocity: .slow, thenHoldForDuration: 0.15)
+            XCTAssertTrue(follow.wait(for: \.isHittable, toEqual: true, timeout: 2))
+            XCTAssertTrue(urgent.isHittable)
+            point.press(forDuration: 0.05, thenDragTo: endPoint)
+            XCTAssertTrue(follow.waitForNonExistence(timeout: 2))
+            XCTAssertFalse(snooze.exists && snooze.isHittable)
+            // A new touch on the closed row should still reach the native actions.
+            point.press(forDuration: 0.05, thenDragTo: endPoint)
+            XCTAssertTrue(snooze.wait(for: \.isHittable, toEqual: true, timeout: 2))
+        }
+        XCTAssertFalse(app.buttons["together.todo.edit"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["together.task-detail.title"].exists)
+    }
+
+    @MainActor
     func testTodoExpandsInlineWithoutShowingKeyboard() throws {
         let app = XCUIApplication()
         app.launch()
@@ -144,6 +215,41 @@ final class TogetherUITests: XCTestCase {
     }
 
     @MainActor
+    func testTitleUnfollowPreservesExpandedAndCollapsedRows() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let row = app.buttons.matching(NSPredicate(format: "label == %@", "展开任务")).firstMatch
+        try XCTSkipUnless(row.wait(for: \.isHittable, toEqual: true, timeout: 10), "需要可见的普通待办")
+        let ball = app.buttons["together.todo.titleUnfollow"]
+        try XCTSkipUnless(!ball.exists, "需要没有已关注任务的测试列表")
+        row.tap()
+        let footer = app.buttons["together.todo.followToggle"]
+        let edit = app.buttons["together.todo.edit"]
+        try XCTSkipUnless(footer.wait(for: \.isHittable, toEqual: true, timeout: 3), "需要可关注的任务")
+        for expanded in [true, false] {
+            footer.tap()
+            XCTAssertTrue(ball.wait(for: \.isHittable, toEqual: true, timeout: 3))
+            XCTAssertTrue(footer.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+            if !expanded {
+                // The center of the title column can fall on the follow button.
+                app.buttons["收起任务"].coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+                XCTAssertTrue(edit.waitForNonExistence(timeout: 3))
+            }
+            XCTAssertGreaterThanOrEqual(ball.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(ball.frame.height, 44)
+            ball.tap()
+            XCTAssertTrue(ball.waitForNonExistence(timeout: 3))
+            if expanded {
+                XCTAssertTrue(footer.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+                XCTAssertEqual(footer.value as? String, "已关闭")
+                XCTAssertTrue(edit.isHittable)
+            } else {
+                XCTAssertFalse(edit.waitForExistence(timeout: 0.6))
+            }
+        }
+    }
+
+    @MainActor
     func testInlineUrgencyDoesNotReplaceEditorOrPromptOnCollapse() throws {
         let app = XCUIApplication()
         app.launch()
@@ -212,6 +318,17 @@ final class TogetherUITests: XCTestCase {
             let bar = app.navigationBars[title]
             XCTAssertTrue(bar.waitForExistence(timeout: 5))
             XCTAssertTrue(app.descendants(matching: .any)["together.completion.page.\(scope)"].exists)
+            let empty = app.staticTexts[scope == "today" ? "今天还没有完成任务" : "本周还没有完成任务"]
+            let restore = app.buttons.matching(NSPredicate(
+                format: "identifier BEGINSWITH %@", "together.completed.restore."
+            )).firstMatch
+            if !restore.waitForExistence(timeout: 2) {
+                XCTAssertTrue(empty.exists)
+            } else {
+                XCTAssertTrue(restore.isHittable)
+                XCTAssertTrue(restore.label.hasPrefix("恢复待办，"))
+                XCTAssertGreaterThanOrEqual(restore.frame.height, 44)
+            }
             XCTAssertLessThan(bar.frame.minY, app.frame.height * 0.25)
             bar.buttons.firstMatch.tap()
             XCTAssertTrue(bar.waitForNonExistence(timeout: 5))

@@ -80,6 +80,13 @@ struct HomeView: View {
             await viewModel.loadIfNeeded()
             await viewModel.performDeferredMaintenanceIfNeeded()
         }
+        .task(priority: .utility) {
+            if !reduceMotion {
+                await TaskCompletionMark.prepareShader()
+                await HomeCompletionLiftOverlay.prepareShader()
+                await TaskSwipeJelly.prepareShader()
+            }
+        }
         .task(id: initialTimelineReady) {
             guard !modeTaskRowsPresented, initialTimelineReady else { return }
             if currentSurface == .today && !reduceMotion {
@@ -656,6 +663,7 @@ struct HomeView: View {
             .frame(minHeight: timelineViewportHeight + TodoDisclosureScrollBehavior.scrollReserve,
                    alignment: .top)
         }
+        .modifier(TaskSwipeContainer())
         .scrollTargetBehavior(disclosure)
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             geometry.containerSize.height
@@ -778,7 +786,7 @@ struct HomeView: View {
 
     // Reserve the date-bar slot without painting a second button under the morphing surface.
     private var completionMenuSlot: some View {
-        HomeCompletionLabel()
+        HomeCompletionLabel(count: viewModel.completionCounts[.today])
             .hidden()
             .onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .global)
@@ -871,19 +879,19 @@ struct HomeView: View {
             let outside = expandedTimelineID != nil && !expanded && !viewModel.isBatchSelecting
             let draft = expanded ? viewModel.timelineDraft(for: entry.id) : nil
             let updating = viewModel.isUpdatingTimelineItem(entry.id)
+            let item = viewModel.item(for: entry.id)
             VStack(alignment: .leading, spacing: 0) {
-                timelineRow(entry: entry, draft: draft)
-                if let draft {
-                    TodoQuickActions(entry: entry, draft: draft, viewModel: viewModel) { change in
-                        viewModel.submitQuickChange(change, for: entry.id)
-                    }
-                    .transition(reduceMotion ? .identity : .todoDisclosure)
+                timelineRow(entry: entry, draft: draft, isFollowed: item?.isFollowed == true)
+                TodoQuickActions(entry: entry, draft: draft, viewModel: viewModel) { change in
+                    viewModel.submitQuickChange(change, for: entry.id)
                 }
             }
             .disabled(viewModel.isUpdatingTaskFollow(entry.id))
             .modifier(
-                TimelineSwipeActionsModifier(
-                    isEnabled: !updating && !entry.isCompleted && !viewModel.isBatchSelecting,
+                TaskRowSwipeActions(
+                    id: entry.id,
+                    isEnabled: !updating && !entry.isCompleted && !viewModel.isBatchSelecting
+                        && expandedTimelineID == nil && !deletingTaskIDs.contains(entry.id),
                     canDelete: viewModel.canDeleteItem(entry.itemID),
                     snoozeTitle: viewModel.primarySnoozeTitle,
                     snoozeAccessibilityTitle: viewModel.primarySnoozeAccessibilityTitle,
@@ -891,9 +899,8 @@ struct HomeView: View {
                         HomeInteractionFeedback.selection()
                         Task { await viewModel.snoozeItem(entry.itemID) }
                     },
-                    onDelete: {
-                        requestTaskDeletion(entry.itemID)
-                    }
+                    onDelete: { requestTaskDeletion(entry.itemID) },
+                    attributes: swipeAttributes(for: item)
                 )
             )
             .contextMenu {
@@ -947,13 +954,12 @@ struct HomeView: View {
                     }
                 }
             }
-            .padding(.horizontal, timelineRowHorizontalInset - 12)
-            .padding(.top, expanded ? 8 : 0)
-            .padding(.bottom, expanded ? 12 : 0)
+            .padding(.horizontal, TodoInlineLayout.edgeInset)
+            .padding(.vertical, expanded ? TodoInlineLayout.verticalInset : 0)
             .background {
                 TodoInlineSurface().opacity(expanded ? 1 : 0)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, timelineRowHorizontalInset - TodoInlineLayout.edgeInset)
             .padding(.top, expanded && index > 0 ? 10 : timelineRowVerticalInset)
             .padding(.bottom, expanded && index + 1 < entries.count ? 12 : timelineRowVerticalInset)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -969,7 +975,7 @@ struct HomeView: View {
                     } label: {
                         Color.clear.contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(TaskRowTapStyle())
                     .accessibilityLabel("收起当前任务")
                     .accessibilityIdentifier("together.todo.dismiss")
                     .transition(.identity)
@@ -999,7 +1005,26 @@ struct HomeView: View {
         }
     }
 
-    private func timelineRow(entry: HomeTimelineEntry, draft: TaskDraft?) -> some View {
+    private func swipeAttributes(for item: Item?) -> TaskRowSwipeActions.Attributes? {
+        guard let item, item.repeatRule == nil, !item.isArchived, !item.isDraft,
+              item.status != .completed, item.completedAt == nil else { return nil }
+        let id = item.id
+        let urgent = item.isUrgent
+        let followed = item.isFollowed
+        return .init(
+            urgent: urgent, followed: followed,
+            toggleUrgent: {
+                HomeInteractionFeedback.selection()
+                viewModel.submitQuickChange(.urgent(!urgent), for: id)
+            },
+            toggleFollow: {
+                HomeInteractionFeedback.selection()
+                Task { await viewModel.setTaskFollowed(id, isFollowed: !followed) }
+            }
+        )
+    }
+
+    private func timelineRow(entry: HomeTimelineEntry, draft: TaskDraft?, isFollowed: Bool) -> some View {
         HomeTimelineRow(
             entry: entry,
             isAnimatingCompletion: viewModel.isAnimatingCompletion(for: entry.itemID, on: viewModel.selectedDate),
@@ -1007,7 +1032,7 @@ struct HomeView: View {
             isDetailPresented: false,
             isDetailExpanded: false,
             isUrgent: draft?.isUrgent ?? entry.isUrgent,
-            isFollowed: viewModel.item(for: entry.itemID)?.isFollowed == true,
+            isFollowed: isFollowed,
             expandedTitle: entry.title,
             expandedNotes: entry.notes,
             isEditingNotes: false,
@@ -1023,6 +1048,10 @@ struct HomeView: View {
                     guard expandedTimelineID == entry.id, isRootSurfaceVisible else { return }
                     onOpenTaskDetail(.todo(entry.id))
                 }
+            },
+            onUnfollow: {
+                HomeInteractionFeedback.selection()
+                Task { await viewModel.setTaskFollowed(entry.itemID, isFollowed: false) }
             },
             onToggleCompletion: {
                 if viewModel.isBatchSelecting {
@@ -1181,6 +1210,7 @@ private struct HomePreviewContainer: View {
             onOpenTaskDetail: { _ in },
             onCompletedRecordsTapped: { _ in }
         )
+        .environment(HomeCompletionFeedback())
     }
 }
 #endif
@@ -1325,18 +1355,6 @@ struct HomeTimelineRowDisplayText: Equatable {
     }
 }
 
-struct TaskCompletionOutline: View {
-    static let normalColor = AppTheme.colors.body.opacity(0.30)
-    var color = TaskCompletionOutline.normalColor
-    var emphasized = false
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .strokeBorder(color, lineWidth: emphasized ? 1.4 : 1.2)
-            .frame(width: 24, height: 24)
-    }
-}
-
 struct TaskSharedElementVisual: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var colorScheme
@@ -1409,19 +1427,7 @@ struct TaskSharedElementVisual: View {
     }
 
     private var completionMark: some View {
-        ZStack {
-            TaskCompletionOutline(color: content.isCompleted ? .clear : TaskCompletionOutline.normalColor)
-            if content.isCompleted {
-                Image(systemName: "checkmark")
-                    .font(AppTheme.typography.sized(17, weight: .bold))
-                    .foregroundStyle(AppTheme.colors.coral)
-                    .offset(
-                        x: AppTheme.metrics.checkmarkVisualOffset.width,
-                        y: AppTheme.metrics.checkmarkVisualOffset.height
-                    )
-            }
-        }
-        .frame(width: 24, height: 24)
+        TaskCompletionMark(isChecked: content.isCompleted)
     }
 
     private func attributeToken(icon: String, text: String, color: Color) -> some View {
@@ -1556,7 +1562,17 @@ private struct HomeTimelineRowShell<Symbol: View, Content: View>: View {
     }
 }
 
+private struct TitleFollowCenter: PreferenceKey {
+    static var defaultValue: Anchor<CGPoint>? { nil }
+
+    static func reduce(value: inout Anchor<CGPoint>?, nextValue: () -> Anchor<CGPoint>?) {
+        value = nextValue() ?? value
+    }
+}
+
 struct HomeTimelineRow: View {
+    @Environment(\.swipeFollowTarget) private var swipeFollowTarget
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.taskMorphBackgroundTextOpacity) private var backgroundTextOpacity
@@ -1577,6 +1593,7 @@ struct HomeTimelineRow: View {
     let isBatchSelected: Bool
     let taskDetailTransition: Namespace.ID?
     let onEditTask: (() -> Void)?
+    let onUnfollow: (() -> Void)?
     let inputCommitRequestRevision: UInt
     let onToggleCompletion: () -> Void
     let onOpenDetail: () -> Void
@@ -1588,17 +1605,13 @@ struct HomeTimelineRow: View {
     @FocusState private var isTitleFocused: Bool
     @FocusState private var isNotesFocused: Bool
     @AccessibilityFocusState private var isTitleAccessibilityFocused: Bool
-    @State private var badgeOutlineOpacity = 1.0
-    @State private var badgeFillScale: CGFloat = 0.5
-    @State private var badgeFillOpacity = 0.0
-    @State private var isCompletionCheckmarkPresented = false
-    @State private var reopeningCheckmarkOpacity: Double = 1
     @State private var titleDraft = ""
     @State private var notesDraft = ""
     @State private var isEditingTitle = false
     @State private var isCommittingTitle = false
     @State private var isCommittingNotes = false
     @State private var didRequestInitialTitleFocus = false
+    @State private var keepsFollowSlot = false
 
     init(
         entry: HomeTimelineEntry,
@@ -1618,6 +1631,7 @@ struct HomeTimelineRow: View {
         isBatchSelected: Bool = false,
         taskDetailTransition: Namespace.ID? = nil,
         onEditTask: (() -> Void)? = nil,
+        onUnfollow: (() -> Void)? = nil,
         inputCommitRequestRevision: UInt = 0,
         onToggleCompletion: @escaping () -> Void,
         onOpenDetail: @escaping () -> Void,
@@ -1644,6 +1658,7 @@ struct HomeTimelineRow: View {
         self.isBatchSelected = isBatchSelected
         self.taskDetailTransition = taskDetailTransition
         self.onEditTask = onEditTask
+        self.onUnfollow = onUnfollow
         self.inputCommitRequestRevision = inputCommitRequestRevision
         self.onToggleCompletion = onToggleCompletion
         self.onOpenDetail = onOpenDetail
@@ -1654,6 +1669,7 @@ struct HomeTimelineRow: View {
         self.onInlineFocus = onInlineFocus
         _titleDraft = State(initialValue: expandedTitle)
         _notesDraft = State(initialValue: expandedNotes ?? "")
+        _keepsFollowSlot = State(initialValue: isFollowed)
         _isEditingTitle = State(
             initialValue: requestsInitialTitleFocus && isDetailPresented
         )
@@ -1673,7 +1689,9 @@ struct HomeTimelineRow: View {
                                         : AppTheme.colors.bodySecondary
                                 )
                         } else {
-                            timelineSymbol
+                            TaskCompletionMark(
+                                isChecked: (entry.isCompleted || isAnimatingCompletion) && !isAnimatingReopening
+                            )
                         }
                     }
                     .frame(width: 44, height: 44)
@@ -1718,8 +1736,6 @@ struct HomeTimelineRow: View {
         .onAppear {
             titleDraft = expandedTitle
             notesDraft = expandedNotes ?? ""
-            guard shouldPlayCompletionAnimation else { return }
-            startCompletionAnimation()
         }
         .task {
             guard requestsInitialTitleFocus,
@@ -1735,38 +1751,6 @@ struct HomeTimelineRow: View {
             guard revision > 0 else { return }
             commitTitleAfterFocusUpdate()
             commitNotesAfterFocusUpdate()
-        }
-        .onChange(of: isAnimatingCompletion) { _, newValue in
-            if newValue, shouldPlayCompletionAnimation {
-                startCompletionAnimation()
-            } else if entry.isCompleted == false {
-                var transaction = Transaction()
-                transaction.animation = nil
-                withTransaction(transaction) {
-                    isCompletionCheckmarkPresented = false
-                }
-            }
-        }
-        .onChange(of: isAnimatingReopening) { _, newValue in
-            guard newValue else { return }
-
-            isCompletionCheckmarkPresented = false
-
-            if reduceMotion {
-                withAnimation(.easeOut(duration: 0.12)) {
-                    reopeningCheckmarkOpacity = 0
-                    badgeOutlineOpacity = 1
-                }
-                return
-            }
-
-            reopeningCheckmarkOpacity = 1
-            badgeOutlineOpacity = 0.14
-
-            withAnimation(.easeOut(duration: 0.18)) {
-                reopeningCheckmarkOpacity = 0
-                badgeOutlineOpacity = 1
-            }
         }
         .onChange(of: expandedTitle) { _, title in
             guard isTitleFocused == false, isEditingTitle == false else { return }
@@ -1807,48 +1791,6 @@ struct HomeTimelineRow: View {
         }
     }
 
-    private var shouldPlayCompletionAnimation: Bool {
-        isAnimatingCompletion && entry.isCompleted == false
-    }
-
-    private func startCompletionAnimation() {
-        badgeOutlineOpacity = 1
-        badgeFillScale = reduceMotion ? 0.96 : 0.76
-        badgeFillOpacity = reduceMotion ? 0.1 : 0.16
-        isCompletionCheckmarkPresented = false
-
-        withAnimation(.easeOut(duration: reduceMotion ? 0.12 : 0.08)) {
-            badgeOutlineOpacity = reduceMotion ? 0.16 : 0.12
-        }
-
-        Task { @MainActor in
-            if reduceMotion {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    badgeFillScale = 1
-                    badgeFillOpacity = 0
-                    isCompletionCheckmarkPresented = true
-                }
-                return
-            }
-
-            try? await Task.sleep(for: .milliseconds(36))
-            withAnimation(.smooth(duration: 0.20, extraBounce: 0)) {
-                badgeFillScale = 1.08
-                isCompletionCheckmarkPresented = true
-            }
-            withAnimation(.easeOut(duration: 0.12)) {
-                badgeFillOpacity = 0.20
-            }
-
-            try? await Task.sleep(for: .milliseconds(120))
-            withAnimation(.easeOut(duration: 0.22)) {
-                badgeFillScale = 1.28
-                badgeFillOpacity = 0
-                badgeOutlineOpacity = 0
-            }
-        }
-    }
-
     private var displaySubtitle: String {
         rowDisplayText.primarySubtitle
     }
@@ -1885,7 +1827,7 @@ struct HomeTimelineRow: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(TaskRowTapStyle())
                     .allowsHitTesting(isEditingTitle == false && isEditingNotes == false && (!isBatchSelecting || isBatchSelectable))
                     .disabled(isBatchSelecting && !isBatchSelectable)
                     .accessibilityFocused($isTitleAccessibilityFocused)
@@ -1894,6 +1836,28 @@ struct HomeTimelineRow: View {
                             ? (isBatchSelected ? "取消选择\(entry.title)" : "选择\(entry.title)")
                             : (isDetailPresented ? "编辑任务标题" : (onEditTask == nil ? "展开任务" : "收起任务"))
                     )
+                }
+            }
+            // Keep this target above the title's disclosure button, without
+            // widening the 26pt slot or changing where a wrapped title breaks.
+            .overlayPreferenceValue(TitleFollowCenter.self) { center in
+                if let center, let onUnfollow, !isBatchSelecting {
+                    GeometryReader { proxy in
+                        // Anchor coordinates are physical. Position uses the leading edge.
+                        let point = proxy[center]
+                        let x = layoutDirection == .rightToLeft ? proxy.size.width - point.x : point.x
+                        Button {
+                            if isFollowed { onUnfollow() }
+                        } label: {
+                            Color.clear.frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(TaskRowTapStyle())
+                        .accessibilityLabel("取消关注")
+                        .accessibilityHint("不改变任务的展开或收起状态")
+                        .accessibilityIdentifier("together.todo.titleUnfollow")
+                        .accessibilityHidden(!isFollowed)
+                        .position(x: x, y: point.y)
+                    }
                 }
             }
     }
@@ -1915,7 +1879,9 @@ struct HomeTimelineRow: View {
                 }
             }
             .alignmentGuide(.taskTitleCenter) { dimensions in
-                dimensions[VerticalAlignment.center]
+                // A wrapped title grows downwards from the first control row.
+                let center = dimensions[VerticalAlignment.center]
+                return onEditTask == nil ? center : min(center, TaskAttributeToolbarMetrics.rowHeight / 2)
             }
 
             if isDetailPresented {
@@ -1984,7 +1950,7 @@ struct HomeTimelineRow: View {
 
     @ViewBuilder
     private func sourceTitleVisual(lineLimit: Int?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: AppTheme.spacing.sm) {
+        HStack(alignment: .center, spacing: AppTheme.spacing.sm) {
             TaskSharedElementVisual(
                 element: .title,
                 content: sharedIdentityContent,
@@ -1995,7 +1961,7 @@ struct HomeTimelineRow: View {
 
             if isDetailPresented == false,
                entry.isCompleted == false,
-               isUrgent || isFollowed {
+               isUrgent || isFollowed || keepsFollowSlot || swipeFollowTarget != nil {
                 HStack(spacing: AppTheme.spacing.xs) {
                     if isUrgent {
                         Image(systemName: "flag.fill")
@@ -2003,17 +1969,48 @@ struct HomeTimelineRow: View {
                             .accessibilityLabel("紧急")
                     }
 
-                    if isFollowed {
-                        TaskFollowMascotView(colorScheme: colorScheme)
-                            .frame(width: 16, height: 16)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("已关注")
+                    if let swipeFollowTarget {
+                        SwipeFollowSlot(target: swipeFollowTarget)
+                            .onAppear { keepsFollowSlot = false }
+                    } else if isFollowed || keepsFollowSlot {
+                        titleFollowBall
                     }
                 }
                 .font(AppTheme.typography.sized(15, weight: .semibold))
                 .fixedSize()
             }
         }
+    }
+
+    private var titleFollowBall: some View {
+        let duration = reduceMotion ? 0.12 : TaskSwipeMotion.departureDuration
+        // A row already followed on mount, or receiving the swipe ball,
+        // starts at rest. Only a newly inserted inline badge springs in.
+        let arriving = onEditTask != nil && isFollowed && !keepsFollowSlot
+        let eyesClosed = !reduceMotion && (arriving || !isFollowed)
+        return TaskFollowMascotView(colorScheme: colorScheme, eyeOpenness: eyesClosed ? 0.14 : 1)
+            .animation(eyesClosed ? .easeInOut(duration: TaskSwipeMotion.eyeCloseDuration)
+                                  : .easeOut(duration: 0.12).delay(0.06), value: eyesClosed)
+            .frame(width: TaskSwipeMotion.ballDiameter, height: TaskSwipeMotion.ballDiameter)
+            .frame(width: TaskSwipeMotion.hit, height: TaskSwipeMotion.hit)
+            .modifier(TitleFollowArrival(progress: arriving ? 0 : 1))
+            .animation(.linear(duration: reduceMotion ? 0.12 : 0.48), value: keepsFollowSlot)
+            .modifier(TaskFollowDeparture(progress: isFollowed || reduceMotion ? 0 : 1))
+            .opacity(reduceMotion && !isFollowed ? 0 : 1)
+            .animation(isFollowed ? .easeOut(duration: 0.12) : .linear(duration: duration), value: isFollowed)
+            .frame(width: TaskSwipeMotion.ballDiameter, height: TaskSwipeMotion.ballDiameter)
+            .anchorPreference(key: TitleFollowCenter.self, value: .center) { $0 }
+            .accessibilityHidden(true)
+            .task(id: isFollowed) {
+                if isFollowed {
+                    keepsFollowSlot = true
+                    return
+                }
+                // Keep the title width stable until the last dot disappears.
+                // A rollback or a new follow cancels this removal.
+                do { try await Task.sleep(for: .seconds(duration)) } catch { return }
+                keepsFollowSlot = false
+            }
     }
 
     @ViewBuilder
@@ -2205,91 +2202,6 @@ struct HomeTimelineRow: View {
         return entry.isMuted ? AppTheme.colors.body.opacity(0.45) : AppTheme.colors.title
     }
 
-    @ViewBuilder
-    private var timelineSymbol: some View {
-        checkmarkBadge
-            .frame(width: 24, height: 24)
-    }
-
-    private var checkmarkBadge: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(AppTheme.colors.coral.opacity(0.14))
-                .scaleEffect(badgeFillScale)
-                .opacity(shouldPlayCompletionAnimation ? badgeFillOpacity : (entry.isCompleted ? 0 : badgeFillOpacity))
-
-            TaskCompletionOutline(color: ringColor, emphasized: shouldPlayCompletionAnimation)
-                .opacity(outlineOpacity)
-
-            if entry.isCompleted || isCompletionCheckmarkPresented || isAnimatingReopening {
-                Image(systemName: "checkmark")
-                    .font(AppTheme.typography.sized(17, weight: .bold))
-                    .foregroundStyle(AppTheme.colors.coral)
-                    .transition(.symbolEffect(.drawOn))
-                    .opacity(isAnimatingReopening ? reopeningCheckmarkOpacity : 1)
-                    .offset(
-                        x: AppTheme.metrics.checkmarkVisualOffset.width,
-                        y: AppTheme.metrics.checkmarkVisualOffset.height
-                    )
-            }
-        }
-    }
-
-    private var ringColor: Color {
-        if isAnimatingReopening {
-            return TaskCompletionOutline.normalColor
-        }
-
-        if entry.isCompleted {
-            return .clear
-        }
-
-        if shouldPlayCompletionAnimation {
-            return AppTheme.colors.body.opacity(0.32)
-        }
-
-        return isDetailPresented ? AppTheme.colors.body.opacity(0.38) : TaskCompletionOutline.normalColor
-    }
-
-    private var outlineOpacity: Double {
-        if isAnimatingReopening { return badgeOutlineOpacity }
-        if entry.isCompleted { return 0 }
-        if shouldPlayCompletionAnimation { return badgeOutlineOpacity }
-        return 1
-    }
-
-}
-
-private struct TimelineSwipeActionsModifier: ViewModifier {
-    let isEnabled: Bool
-    let canDelete: Bool
-    let snoozeTitle: String
-    let snoozeAccessibilityTitle: String
-    let onSnooze: () -> Void
-    let onDelete: () -> Void
-
-    func body(content: Content) -> some View {
-        content.swipeActions(edge: .leading, allowsFullSwipe: false) {
-            if isEnabled {
-                Button {
-                    onSnooze()
-                } label: {
-                    Label(snoozeTitle, systemImage: "calendar.badge.clock")
-                }
-                .accessibilityLabel(snoozeAccessibilityTitle)
-                .tint(AppTheme.colors.sky)
-
-                if canDelete {
-                    Button(role: .destructive) {
-                        onDelete()
-                    } label: {
-                        Label("删除", systemImage: "trash")
-                    }
-                    .tint(AppTheme.colors.danger)
-                }
-            }
-        }
-    }
 }
 
 private struct HomeOverdueSummarySheet: View {
@@ -2446,7 +2358,7 @@ private struct HomeOverdueSummarySheet: View {
         }
         .fixedSize(horizontal: true, vertical: false)
         .buttonStyle(.plain)
-        .disabled(isReschedulingAll || displayedEntries.isEmpty)
+        .disabled(isReschedulingAll || !animatingCompletionIDs.isEmpty || displayedEntries.isEmpty)
         .accessibilityLabel(isReschedulingAll ? "正在全部改到今天" : "全部改到今天")
         .accessibilityValue(
             isReschedulingAll
@@ -2492,7 +2404,7 @@ private struct HomeOverdueSummarySheet: View {
                         subtasks: [],
                         subtaskCompletedCount: 0
                     ),
-                    isAnimatingCompletion: animatingCompletionIDs.contains(entry.id),
+                    isAnimatingCompletion: viewModel.isAnimatingCompletion(for: entry.id, on: viewModel.selectedDate),
                     isAnimatingReopening: false,
                     isDetailPresented: false,
                     isDetailExpanded: false,
@@ -2549,7 +2461,9 @@ private struct HomeOverdueSummarySheet: View {
                     }
                 }
             }
-            .allowsHitTesting(!isReschedulingAll && !viewModel.isBatchProcessing)
+            .allowsHitTesting(
+                !isReschedulingAll && !viewModel.isBatchProcessing && !animatingCompletionIDs.contains(entry.id)
+            )
         }
     }
 
@@ -2578,18 +2492,18 @@ private struct HomeOverdueSummarySheet: View {
     private func handleCompletion(for itemID: UUID) async {
         guard animatingCompletionIDs.insert(itemID).inserted else { return }
 
-        async let completionTask = viewModel.completeItem(itemID)
+        guard await viewModel.completeItem(itemID, trigger: .expandedControl) else {
+            animatingCompletionIDs.remove(itemID)
+            return
+        }
 
-        try? await Task.sleep(for: .milliseconds(520))
-
-        withAnimation(.bouncy(duration: 0.54, extraBounce: 0.08)) {
+        withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .smooth(duration: 0.28)) {
             displayedEntries.removeAll { $0.id == itemID }
         }
         if batchFailureCount > 0 {
             batchFailureCount = displayedEntries.count
         }
 
-        _ = await completionTask
         animatingCompletionIDs.remove(itemID)
         dismissIfFinished()
     }

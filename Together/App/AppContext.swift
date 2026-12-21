@@ -480,6 +480,7 @@ final class AppContext {
         }
         profileViewModel.onTaskMutated = { [weak self] spaceID in
             self?.syncAfterMutation(spaceID: spaceID)
+            Task { await self?.homeViewModel.reload(reason: .sync) }
         }
         profileViewModel.onPersonalDataDeleted = { [weak self] _, _ in
             guard let self else { return }

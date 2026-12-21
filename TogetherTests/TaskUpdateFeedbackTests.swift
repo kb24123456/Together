@@ -383,15 +383,36 @@ struct HomeTaskUpdateFeedbackTests {
         model.dismissItemDetail()
         await model.setItemUrgent(item.id, isUrgent: !item.isUrgent)
         #expect(model.consumeUpdateFeedback()?.changedFields == ["优先级"])
-        await model.toggleTaskFollow(item.id)
+        await model.setTaskFollowed(item.id, isFollowed: !item.isFollowed)
         #expect(model.consumeUpdateFeedback()?.changedFields == ["关注"])
         await model.snoozeItemToTomorrow(item.id)
         #expect(model.consumeUpdateFeedback()?.isSnooze == true)
 
         let failing = viewModel(item: item, repositoryItems: [])
         await failing.setItemUrgent(item.id, isUrgent: !item.isUrgent)
-        await failing.toggleTaskFollow(item.id)
+        await failing.setTaskFollowed(item.id, isFollowed: !item.isFollowed)
         await failing.snoozeItemToTomorrow(item.id)
+        #expect(failing.updateFeedback == nil)
+    }
+
+    @Test func titleUnfollowCannotToggleBackOnAndFailureRestoresTheBall() async {
+        var item = item()
+        item.isFollowed = true
+        item.followedAt = .now
+        let model = viewModel(item: item)
+        await model.setTaskFollowed(item.id, isFollowed: false)
+        #expect(model.item(for: item.id)?.isFollowed == false)
+        #expect(model.item(for: item.id)?.followedAt == nil)
+        #expect(model.consumeUpdateFeedback()?.followState == false)
+        await model.setTaskFollowed(item.id, isFollowed: false)
+        #expect(model.item(for: item.id)?.isFollowed == false)
+        #expect(model.consumeUpdateFeedback() == nil)
+
+        let failing = viewModel(item: item, repositoryItems: [])
+        await failing.setTaskFollowed(item.id, isFollowed: false)
+        #expect(failing.item(for: item.id)?.isFollowed == true)
+        #expect(failing.item(for: item.id)?.followedAt == item.followedAt)
+        #expect(!failing.isUpdatingTaskFollow(item.id))
         #expect(failing.updateFeedback == nil)
     }
 

@@ -75,6 +75,64 @@ enum HomeActionIcon: CaseIterable, View {
     }
 }
 
+enum TaskSwipeIcon: CaseIterable {
+    case nextWorkday, delete, setUrgent, clearUrgent
+
+    var artwork: Path {
+        var p = Path()
+        switch self {
+        case .nextWorkday:
+            let calendar = HomeTabArtwork(surface: .routines, active: false, progress: 1)
+            p.addPath(calendar.back)
+            p.addPath(calendar.outline)
+            p.line((6.9, 12.9), (14.1, 12.9))
+            p.line((11.35, 9.9), (14.1, 12.9), (11.35, 15.9))
+        case .delete:
+            // A lifted lid above a gently tapered bin.
+            p.line((3, 7), (20.7, 5.15))
+            p.move(to: CGPoint(x: 8.1, y: 6.4))
+            p.curve(7.85, 4, 8.55, 3.1, 10.45, 2.9)
+            p.addLine(to: CGPoint(x: 12.35, y: 2.7))
+            p.curve(14.25, 2.5, 15.1, 3.25, 15.35, 5.65)
+            p.line((5, 9.8), (5.7, 17.6))
+            p.curve(5.95, 20.1, 6.95, 21.1, 9.55, 21.1)
+            p.addLine(to: CGPoint(x: 14.45, y: 21.1))
+            p.curve(17.05, 21.1, 18.05, 20.1, 18.3, 17.6)
+            p.addLine(to: CGPoint(x: 19.1, y: 8.35))
+            p.line((9.7, 10.75), (10.05, 16.85))
+            p.line((14.3, 10.75), (13.95, 16.85))
+        case .setUrgent, .clearUrgent:
+            p.line((4.5, 21.2), (4.5, 4.6))
+            p.curve(10.3, 0.25, 14.1, 7.7, 20.1, 3.7)
+            p.addLine(to: CGPoint(x: 20.1, y: 14.05))
+            p.curve(14.1, 18.05, 10.3, 10.6, 4.5, 14.95)
+            if self == .clearUrgent {
+                var slash = Path()
+                slash.line((2.6, 2.6), (21.4, 21.4))
+                let gap = slash.strokedPath(StrokeStyle(lineWidth: 4.8, lineCap: .round))
+                return p.strokedPath(iconStroke).subtracting(gap).union(slash.strokedPath(iconStroke))
+            }
+        }
+        return p.strokedPath(iconStroke)
+    }
+}
+
+// Rasterize each line icon once. Native swipe buttons take a single Image.
+@MainActor
+enum TaskSwipeImages {
+    static let nextWorkday = template(.nextWorkday, fallback: "calendar")
+    static let delete = template(.delete, fallback: "trash")
+    static let setUrgent = template(.setUrgent, fallback: "flag")
+    static let clearUrgent = template(.clearUrgent, fallback: "flag.slash")
+
+    private static func template(_ icon: TaskSwipeIcon, fallback: String) -> Image {
+        let renderer = ImageRenderer(content: icon.artwork.fill(.black).frame(width: 24, height: 24))
+        renderer.scale = 3
+        guard let bitmap = renderer.cgImage else { return Image(systemName: fallback) }
+        return Image(decorative: bitmap, scale: renderer.scale).renderingMode(.template)
+    }
+}
+
 enum ProfileIcon: CaseIterable, View {
     case completed, archive, archiveTime, bell, alarm, notification, digest
     case appearance, ambient, lock, cloud, storage, guide, test, export, about, refresh, trash
@@ -329,6 +387,8 @@ struct HomeTabIcon: View {
     let surface: RootSurface
     let active: Bool
     let activation: UInt
+    var ballDiameter: CGFloat = 21.8
+    var eyesClosed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
@@ -337,8 +397,8 @@ struct HomeTabIcon: View {
             let art = HomeTabArtwork(surface: surface, active: active, progress: reduceMotion ? 1 : progress)
             ZStack {
                 if surface == .today {
-                    TaskFollowMascotView(colorScheme: colorScheme, eyeOpenness: art.eyeOpenness)
-                        .frame(width: 21.8, height: 21.8)
+                    TaskFollowMascotView(colorScheme: colorScheme, eyeOpenness: eyesClosed ? 0.14 : art.eyeOpenness)
+                        .frame(width: ballDiameter, height: ballDiameter)
                         .compositingGroup()
                         .opacity(active ? 1 : 0.54)
                 } else {

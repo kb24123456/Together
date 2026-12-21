@@ -540,11 +540,13 @@ struct TogetherTests {
         #expect(completed.isFollowed == false)
         #expect(completed.followedAt == nil)
 
-        let reopened = try await repository.markIncomplete(
-            itemID: item.id,
+        let reopened = try await service.reopenTask(
+            in: MockDataFactory.singleSpaceID,
+            taskID: item.id,
             actorID: MockDataFactory.currentUserID,
             referenceDate: .now
         )
+        #expect(reopened.status == .inProgress)
         #expect(reopened.isFollowed == false)
         #expect(reopened.followedAt == nil)
     }
@@ -1416,6 +1418,8 @@ struct TogetherTests {
 
         await viewModel.completeItem(item.id)
 
+        #expect(viewModel.inlineCompletionRevision == 1)
+        #expect(viewModel.settledInlineCompletionRevision == 1)
         #expect(viewModel.activeTimelineEntries.isEmpty)
         #expect(viewModel.activeTimelineSections.isEmpty)
         #expect(viewModel.completionCounts[.today] == 1)
@@ -1465,6 +1469,7 @@ struct TogetherTests {
 
         await viewModel.setItemUrgent(item.id, isUrgent: true)
         #expect(viewModel.completionFeedbackRevision == 1)
+        #expect(viewModel.inlineCompletionRevision == 0)
     }
 
     @Test func homeCompletionFeedbackIgnoresUnchangedCompletionAndFailure() async {
@@ -1491,11 +1496,67 @@ struct TogetherTests {
         incompleteItem.status = .inProgress
         incompleteItem.completedAt = nil
         viewModel.items = [incompleteItem]
-        let failedSave = await viewModel.completeItem(item.id, trigger: .taskExpansion)
+        let failedSave = await viewModel.completeItem(item.id, trigger: .inlineControl)
 
         #expect(!failedSave)
+        #expect(viewModel.inlineCompletionRevision == 0)
         #expect(viewModel.operationErrorMessage != nil)
         #expect(viewModel.completionFeedbackRevision == 0)
+    }
+
+    @Test func refreshDuringCompletionKeepsOnlyTheInFlightRowUntilFeedbackEnds() async throws {
+        let first = makeHomeFilterItem(title: "仍在收笔", completedAt: nil, status: .inProgress)
+        let second = makeHomeFilterItem(title: "同步完成", completedAt: nil, status: .inProgress)
+        let repository = MockItemRepository(items: [first, second])
+        let model = makeInlineDetailHomeViewModel(repository: repository)
+        await model.reload()
+        let completion = Task { @MainActor in
+            await model.completeItem(first.id, trigger: .expandedControl)
+        }
+        for _ in 0..<80 {
+            if model.isAnimatingCompletion(for: first.id, on: model.selectedDate) { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(model.isAnimatingCompletion(for: first.id, on: model.selectedDate))
+        repository.homeItemsFetchTransform = { items in
+            items.map { item in
+                var updated = item
+                updated.status = .completed
+                updated.completedAt = .now
+                return updated
+            }
+        }
+        await model.reload(reason: .sync)
+        #expect(model.activeTimelineEntries.map(\.id) == [first.id])
+        #expect(model.detailEntry(for: second.id)?.isCompleted == true)
+        let duplicate = await model.completeItem(first.id)
+        #expect(!duplicate)
+        let succeeded = await completion.value
+        #expect(succeeded)
+        #expect(model.activeTimelineEntries.isEmpty)
+        #expect(!model.isAnimatingCompletion(for: first.id, on: model.selectedDate))
+        #expect(model.inlineCompletionRevision == 0)
+    }
+
+    @Test func overlappingInlineChecksSettleTogetherWithTheMenuTotal() async throws {
+        let first = makeHomeFilterItem(title: "第一项", completedAt: nil, status: .inProgress)
+        let second = makeHomeFilterItem(title: "第二项", completedAt: nil, status: .inProgress)
+        let model = makeInlineDetailHomeViewModel(repository: MockItemRepository(items: [first, second]))
+        await model.reload()
+        let firstSave = Task { @MainActor in await model.completeItem(first.id) }
+        let secondSave = Task { @MainActor in await model.completeItem(second.id) }
+        for _ in 0..<80 {
+            if model.inlineCompletionRevision == 2 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(model.inlineCompletionRevision == 2)
+        #expect(model.settledInlineCompletionRevision == 0)
+        #expect(model.completionCounts[.today] == 0)
+        let results = await [firstSave.value, secondSave.value]
+        #expect(results == [true, true])
+        #expect(model.settledInlineCompletionRevision == 2)
+        #expect(model.completionCounts[.today] == 2)
+        #expect(model.activeTimelineEntries.isEmpty)
     }
 
     @Test func completingFutureDatedTaskUsesCompletionAnimationBranch() async throws {
@@ -3081,6 +3142,47 @@ struct TogetherTests {
         #expect(subtitle.hasPrefix("完成于 "))
         #expect(subtitle.contains(":") == false)
         #expect(subtitle.contains("未归类任务") == false)
+    }
+
+    @Test func restoringCompletedRecordReopensArchivedTaskOnceAndRefreshesBothCounts() async throws {
+        var item = makeHomeFilterItem(title: "恢复本周记录", completedAt: .now, status: .completed)
+        item.isArchived = true
+        item.archivedAt = .now
+        item.dueAt = Calendar.current.startOfDay(for: .now)
+        let repository = MockItemRepository(items: [item])
+        let model = makeInlineDetailHomeViewModel(repository: repository)
+        let original = try await model.loadCompletedItems(.today)
+        #expect(original.map(\.id) == [item.id])
+        var mutations: [UUID] = []
+        model.onTaskMutated = { mutations.append($0) }
+
+        try await model.restoreCompletedItem(item)
+        #expect(mutations == [MockDataFactory.singleSpaceID])
+        #expect(model.completionCounts[.today] == 0)
+        #expect(model.completionCounts[.week] == 0)
+        #expect(model.item(for: item.id)?.status == .inProgress)
+        #expect(model.item(for: item.id)?.dueAt == item.dueAt)
+        #expect(model.item(for: item.id)?.isArchived == false)
+        try await model.restoreCompletedItem(item)
+        let saved = try await repository.fetchItem(itemID: item.id)
+        #expect(saved?.status == .inProgress)
+        #expect(saved?.completedAt == nil)
+        #expect(try await model.loadCompletedItems(.week).isEmpty)
+    }
+
+    @Test func historyRestoreKeepsOtherRecordsAndRejectsForeignSpace() async throws {
+        let item = makeHomeFilterItem(title: "恢复", completedAt: .now, status: .completed)
+        let other = makeHomeFilterItem(title: "保留", completedAt: .now, status: .completed)
+        let model = makeCompletedHistoryViewModel(items: [item, other], initialFilter: .all)
+        await model.reload()
+        var foreign = item
+        foreign.spaceID = UUID()
+        await #expect(throws: RepositoryError.self) { try await model.restore(foreign) }
+        #expect(model.items.count == 2)
+        try await model.restore(item)
+        #expect(model.items.map(\.id) == [other.id])
+        await model.reload()
+        #expect(model.items.map(\.id) == [other.id])
     }
 
     @Test func completedHistoryAllFilterPaginates() async throws {
@@ -5339,6 +5441,10 @@ private final class CapturingTaskApplicationService: TaskApplicationServiceProto
         referenceDate: Date
     ) async throws -> Item {
         if let completionItemToReturn { return completionItemToReturn }
+        throw RepositoryError.notFound
+    }
+
+    func reopenTask(in spaceID: UUID, taskID: UUID, actorID: UUID, referenceDate: Date) async throws -> Item {
         throw RepositoryError.notFound
     }
 

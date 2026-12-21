@@ -47,6 +47,7 @@ struct HomeRootContent: View {
     @State private var screenshotPeek: ScreenshotPeek?
     @Namespace private var screenshotDetailTransition
     @State private var isCompletionMenuPresented = false
+    @State private var completionFeedback = HomeCompletionFeedback()
     @State private var completionMenuDismissRevision = 0
     @Namespace private var completionTransition
     @Namespace private var taskCreationTransition
@@ -129,7 +130,16 @@ struct HomeRootContent: View {
                     GalleryMascotHost(session: mascotSession)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
+                } else if displayedRootSurface == .today, homeMascotContext.isVisible,
+                          screenshotPeek == nil, !isCompletionMenuPresented,
+                          !appContext.homeViewModel.isBatchSelecting, !reduceMotion {
+                    HomeCompletionLiftOverlay(viewModel: appContext.homeViewModel, feedback: completionFeedback)
                 }
+            }
+            .environment(completionFeedback)
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+                completionFeedback.reset()
+                Task { await appContext.homeViewModel.refreshCompletionCounts() }
             }
         }
         .allowsHitTesting(!router.isProfilePresented)
