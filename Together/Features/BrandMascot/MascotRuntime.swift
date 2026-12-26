@@ -14,7 +14,6 @@ final class MascotRuntime {
     private var recovering = false
     private var suppressedFeedback: UUID?
     private var direct = false
-    private var playedEpisode: MascotEpisode?
     private var settle: Task<Void, Never>?
     private var time: Float { Float(CACurrentMediaTime() - epoch) }
 
@@ -22,10 +21,6 @@ final class MascotRuntime {
         canvas.sample = { [weak self] now, size in
             guard let self else { return (MascotFrame(canvas: .zero), nil) }
             let frame = self.motion.frame(at: Float(now - self.epoch), size: size, dark: self.dark)
-            if let episode = self.state.episode, self.playedEpisode == nil,
-               frame.moment.x == Float(episode.rawValue), frame.moment.y >= Float(episode.duration) - 0.38 {
-                self.playedEpisode = episode
-            }
             return (frame, nil)
         }
     }
@@ -34,7 +29,7 @@ final class MascotRuntime {
     func recoverPencil() { recovering = true }
 
     func didPlay(_ episode: MascotEpisode) -> Bool {
-        active && canvas.isRendering && playedEpisode == episode
+        active && canvas.isRendering && canvas.storyRun?.episode == episode && canvas.storyRun?.presented == true
     }
 
     func land() {
@@ -73,7 +68,9 @@ final class MascotRuntime {
 
     func synchronize(_ presentation: MascotPresentation, isDark: Bool) {
         dark = isDark
-        if state.episode != presentation.episode { playedEpisode = nil }
+        if state.episode != presentation.episode {
+            canvas.storyRun = presentation.episode.map(MascotStoryRun.init)
+        }
         state = presentation
         if state.isPlaying { canvas.prepare(.companion) }
     }
@@ -105,7 +102,7 @@ final class MascotRuntime {
         if !shouldPlay {
             settle?.cancel()
             direct = false
-            playedEpisode = nil
+            canvas.storyRun = nil
         }
         recovering = false
         active = shouldPlay

@@ -8,6 +8,7 @@ import UIKit
 final class MascotCanvas: UIView, MTKViewDelegate {
     typealias Sample = (TimeInterval, Int) -> (MascotFrame, MascotFrame?)
     var sample: Sample?
+    var storyRun: MascotStoryRun?
     let fallback = UIImageView()
     private(set) var metalView: MTKView?
     private var painter: MascotPainter?
@@ -83,6 +84,7 @@ final class MascotCanvas: UIView, MTKViewDelegate {
     }
 
     private func showFallback() {
+        storyRun = nil
         generation &+= 1
         awaitingFirstFrame = false
         metalView?.isPaused = true
@@ -116,6 +118,7 @@ final class MascotCanvas: UIView, MTKViewDelegate {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window == nil { storyRun = nil }
         resizeDrawable()
         updatePlayback()
     }
@@ -156,6 +159,12 @@ final class MascotCanvas: UIView, MTKViewDelegate {
                     if success { self.fallback.isHidden = true }
                     else { self.showFallback() }
                 }
+            }
+        }
+        if let storyRun, isRendering, storyRun.needsConfirmation(for: frame.moment) {
+            drawable.addPresentedHandler { drawable in
+                guard drawable.presentedTime > 0 else { return }
+                Task { @MainActor in storyRun.confirmPresentation() }
             }
         }
         command.present(drawable)

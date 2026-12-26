@@ -162,6 +162,37 @@ import UIKit
 
 @MainActor
 struct MascotNativeTransferTests {
+    @Test func homeControlRejectsStaleReleaseAndStaticActivationOpensTheatreOnce() {
+        let session = MascotPlaybackSession()
+        session.updateHomeContext(.init(isVisible: true))
+        session.setEnvironment(animationAllowed: true, isDark: false, surfaceVisible: true)
+        let owner = UUID()
+        #expect(session.press(.zero, from: owner, began: true))
+        #expect(!session.press(.zero, from: UUID(), began: true))
+        session.updateHomeContext(.init(isVisible: true), changedPage: true)
+        #expect(!session.release(from: owner, cancelled: false))
+        #expect(session.press(.zero, from: owner, began: true))
+        session.setEnvironment(animationAllowed: false, isDark: false, surfaceVisible: true)
+        #expect(!session.release(from: owner, cancelled: false))
+        let control = MascotHomeControl.ContactControl(frame: .zero)
+        control.session = session
+        var opened = 0
+        control.openTheatre = { opened += 1 }
+        control.invite = { Issue.record("Static activation must bypass the invitation") }
+        #expect(control.accessibilityActivate())
+        #expect(opened == 1)
+        #expect(session.beginEditing(id: UUID()))
+        #expect(!control.accessibilityActivate())
+        #expect(opened == 1)
+    }
+
+    @Test func pageObserverCannotPreventRowPansOrScrolling() {
+        let observer = MascotPageObservation.Observer()
+        let pan = UIPanGestureRecognizer()
+        #expect(!observer.canPrevent(pan))
+        #expect(!observer.canBePrevented(by: pan))
+    }
+
     @Test(arguments: [false, true])
     func launchKeepsOneArtworkThroughRemovalAndMotionSuppression(animated: Bool) {
         let fixture = TransferWindowFixture()

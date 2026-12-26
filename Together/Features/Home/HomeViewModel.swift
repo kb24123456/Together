@@ -219,7 +219,7 @@ final class HomeViewModel {
     /// Only a saved check in the todo list can start a count lift.
     private(set) var inlineCompletionRevision: UInt64 = 0
     private(set) var settledInlineCompletionRevision: UInt64 = 0
-    @ObservationIgnored private var finalInlineCompletion: (revision: UInt64, day: Date)?
+    @ObservationIgnored private var finalInlineCompletion: (revision: UInt64, completedAt: Date, itemID: UUID, spaceID: UUID)?
     /// Emitted by confirmed detail edits and quick actions; the presenter consumes it once.
     private(set) var updateFeedback: TaskUpdateFeedback?
     @ObservationIgnored private var updateFeedbackGeneration: UInt64 = 0
@@ -1270,6 +1270,7 @@ final class HomeViewModel {
         let original = items.first { $0.id == itemID }
         let wasCompleted = original.map { isTimelineCompleted($0, on: referenceDate) }
         let fromOverdue = isOverdueSheetPresented && original.map(isOverdueTimelineItem) == true
+        let wasOverdue = original?.isOverdue(on: referenceDate, calendar: calendar) == true
         let feedbackGeneration = updateFeedbackGeneration
 
         do {
@@ -1292,12 +1293,15 @@ final class HomeViewModel {
                     inlineCompletionRevision &+= 1
                     inlineRevision = inlineCompletionRevision
                     finalInlineCompletion = nil
-                    if feedbackGeneration == updateFeedbackGeneration, isViewingToday,
+                    if feedbackGeneration == updateFeedbackGeneration, isViewingToday, !wasOverdue,
                        calendar.isDateInToday(referenceDate), let original,
-                       !original.isDraft, original.archivedAt == nil,
+                       !original.isDraft, !original.isArchived, original.archivedAt == nil,
+                       saved.spaceID == spaceID, saved.completedByUserID == actorID,
+                       !saved.isDraft, !saved.isArchived, saved.archivedAt == nil,
                        calendar.isDateInToday(activeTimelineSectionKey(for: original).dayStart),
+                       calendar.isDateInToday(activeTimelineSectionKey(for: saved).dayStart),
                        !hasWorkThroughToday(excluding: itemID) {
-                        finalInlineCompletion = (inlineCompletionRevision, referenceDate)
+                        finalInlineCompletion = (inlineCompletionRevision, completedAt, itemID, spaceID)
                     }
                 }
             }
@@ -1381,11 +1385,17 @@ final class HomeViewModel {
     private func hasWorkThroughToday(excluding savedID: UUID? = nil) -> Bool {
         let today = calendar.startOfDay(for: selectedDate)
         return items.contains { item in
-            guard item.id != savedID, !item.isDraft, item.archivedAt == nil,
+            guard item.id != savedID, !item.isDraft, !item.isArchived, item.archivedAt == nil,
                   shouldDisplayInCurrentTimeline(item), !isCompleted(item, on: selectedDate),
                   !isAnimatingCompletion(for: item.id, on: selectedDate) else { return false }
             return activeTimelineSectionKey(for: item).dayStart <= today
         }
+    }
+
+    /// A touch can arrive after the save but before the count lift is emitted.
+    /// Discard only the gift candidate, leaving the count and edit feedback intact.
+    func discardFinalCheck() {
+        finalInlineCompletion = nil
     }
 
     /// A reload, an empty list or a future-dated check cannot create this event.
@@ -1393,7 +1403,13 @@ final class HomeViewModel {
     func isFinalCheckToday(_ revision: UInt64) -> Bool {
         guard let finalInlineCompletion, finalInlineCompletion.revision == revision,
               revision == inlineCompletionRevision, revision == settledInlineCompletionRevision,
-              calendar.isDateInToday(finalInlineCompletion.day), isViewingToday,
+              calendar.isDateInToday(finalInlineCompletion.completedAt), isViewingToday,
+              sessionStore.currentSpace?.id == finalInlineCompletion.spaceID,
+              let item = item(for: finalInlineCompletion.itemID),
+              item.spaceID == finalInlineCompletion.spaceID, !item.isDraft, !item.isArchived, item.archivedAt == nil,
+              calendar.isDateInToday(activeTimelineSectionKey(for: item).dayStart),
+              isAnimatingCompletion(for: item.id, on: selectedDate)
+                || (item.completedAt == finalInlineCompletion.completedAt && item.completedByUserID == sessionStore.currentUser?.id),
               animatingReopeningOccurrenceKeys.isEmpty else { return false }
         return !hasWorkThroughToday()
     }

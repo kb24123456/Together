@@ -1,5 +1,35 @@
 import Foundation
 
+/// A new instance belongs to one uninterrupted performance. A late drawable
+/// callback can only confirm its own run, even if the same chapter starts again.
+@MainActor
+final class MascotStoryRun {
+    let episode: MascotEpisode
+    private var lastAge: Float = 0
+    private var interrupted = false
+    private var awaitingPresentation = false
+    private(set) var presented = false
+
+    init(_ episode: MascotEpisode) { self.episode = episode }
+
+    /// Track continuity locally. Only the closing beat needs a display callback.
+    func needsConfirmation(for moment: SIMD4<Float>) -> Bool {
+        guard !interrupted, !awaitingPresentation, moment.x == Float(episode.rawValue) else { return false }
+        let age = moment.y
+        guard age >= lastAge, age - lastAge <= 0.38 else {
+            interrupted = true
+            return false
+        }
+        lastAge = age
+        awaitingPresentation = age >= Float(episode.duration) - 0.38
+        return awaitingPresentation
+    }
+
+    func confirmPresentation() {
+        if awaitingPresentation { presented = true }
+    }
+}
+
 /// Local dates decide when the next chapter fits. Monotonic time drives the
 /// performance itself, so changing the clock cannot advance an on-screen pose.
 nonisolated struct MascotStoryProgress: Codable, Equatable {

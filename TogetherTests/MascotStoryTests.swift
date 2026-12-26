@@ -4,6 +4,28 @@ import Testing
 
 @MainActor
 struct MascotStoryTests {
+    @Test(arguments: MascotEpisode.allCases)
+    func bookmarkRequiresContinuousFramesAndAConfirmedEnding(_ episode: MascotEpisode) {
+        let run = MascotStoryRun(episode)
+        let missingMiddle = MascotStoryRun(episode)
+        let retry = MascotStoryRun(episode)
+        var requests = 0
+        for tick in 0..<Int(episode.duration * 30) {
+            let age = Float(tick) / 30
+            let moment = SIMD4<Float>(Float(episode.rawValue), age, 1, 0)
+            if run.needsConfirmation(for: moment) { requests += 1 }
+            if age < 0.5 || age > 1.5 {
+                #expect(!missingMiddle.needsConfirmation(for: moment))
+            }
+            if age > 1.5 { #expect(!retry.needsConfirmation(for: moment)) }
+        }
+        #expect(requests == 1)
+        #expect(!run.presented)
+        run.confirmPresentation()
+        #expect(run.presented)
+        #expect(!missingMiddle.presented && !retry.presented)
+    }
+
     private let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!

@@ -1600,9 +1600,14 @@ struct TogetherTests {
         #expect(completedEntry.isCompleted)
     }
 
-    @Test(arguments: ["tomorrow", "today", "overdue", "sync", "reopen", "switched", "expanded"])
+    @Test(arguments: ["tomorrow", "today", "overdue", "sync", "reopen", "switched", "expanded",
+                      "deleted", "moved", "archived", "replaced", "actorChanged", "expiredToday", "touched"])
     func lastCheckNeedsTheMatchingLocalRevisionAndAnEmptyDay(_ situation: String) async {
-        let first = makeHomeFilterItem(title: "今天收尾", completedAt: nil, status: .inProgress)
+        var first = makeHomeFilterItem(title: "今天收尾", completedAt: nil, status: .inProgress)
+        if situation == "expiredToday" {
+            first.dueAt = Calendar.current.startOfDay(for: .now)
+            first.hasExplicitTime = true
+        }
         var other = makeHomeFilterItem(title: "另一项", completedAt: nil, status: .inProgress)
         let delta = situation == "overdue" ? -1 : situation == "today" ? 0 : 1
         other.dueAt = Calendar.current.date(byAdding: .day, value: delta, to: .now)
@@ -1613,7 +1618,22 @@ struct TogetherTests {
         #expect(result)
         if situation == "sync" { model.items.append(makeHomeFilterItem(title: "刚同步", completedAt: nil, status: .inProgress)) }
         if situation == "switched" { model.invalidateUpdateFeedback() }
+        if situation == "touched" {
+            model.discardFinalCheck()
+            #expect(model.settledInlineCompletionRevision == 1)
+            #expect(model.completionCounts[.today] == 1)
+        }
         if situation == "reopen" { await model.completeItem(first.id) }
+        if situation == "deleted" { model.items.removeAll { $0.id == first.id } }
+        if let index = model.items.firstIndex(where: { $0.id == first.id }) {
+            switch situation {
+            case "moved": model.items[index].dueAt = other.dueAt
+            case "archived": model.items[index].isArchived = true
+            case "replaced": model.items[index].completedAt = model.items[index].completedAt?.addingTimeInterval(1)
+            case "actorChanged": model.items[index].completedByUserID = UUID()
+            default: break
+            }
+        }
         #expect(model.isFinalCheckToday(1) == (situation == "tomorrow"))
     }
 

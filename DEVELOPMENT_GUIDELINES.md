@@ -30,7 +30,7 @@
 
 ### 3.1 SwiftUI 具体规则
 
-- 导航小球的运行实例与唯一真实渲染视图由根级持有，编辑 presentation 身份决定页面交接。原生导航栏只注册布局锚点，同一视图在转场期间移入当前 window 的非交互层，结束后归入目标锚点；旧页面释放不得关闭新会话。异步资源加载、输入同步与短反馈消费只有一个所有者。导航交接保留播放姿态；后台、锁、Reduce Motion、低电量及热状态降级继续停止播放并丢弃过期反馈。修改提示只由应用服务保存成功后的实际前后可编辑字段变化产生，反馈不是任务数据真相。
+- 导航小球的运行实例与唯一真实渲染视图由根级持有，编辑 presentation 身份决定页面交接。原生导航栏注册布局锚点，主页另设独立触摸控件，同一视图在转场期间移入当前 window 的非交互层，结束后归入目标锚点；旧页面释放不得关闭新会话。异步资源加载、输入同步与短反馈消费只有一个所有者。导航交接保留播放姿态；后台、锁、Reduce Motion、低电量及热状态降级继续停止播放并丢弃过期反馈。修改提示只由应用服务保存成功后的实际前后可编辑字段变化产生，反馈不是任务数据真相。
 - 优先使用 `foregroundStyle()`，不要继续新增 `foregroundColor()` 作为常规文本/图标着色方案。
 - 优先使用 `clipShape(.rect(cornerRadius:))`，不要继续新增 `cornerRadius()`。
 - 导航统一使用 `NavigationStack` + `navigationDestination(for:)`，不新增 `NavigationView`。
@@ -74,14 +74,17 @@
 ### 3.1.1 品牌小球运行边界
 - 冷启动的最短展示时间由 AppLaunchPresentation 管理，AppBootstrapper 完成身份判断后立即更新阶段。开屏和首页共用 TogetherApp 持有的 MascotPlaybackSession，开屏只注册视觉锚点，不获取编辑所有权。MascotLaunchFace 在原有 artwork 内复用底栏 TaskFollowMascotEyes 的右上视线，暂时隐藏常规静态图并暂停 Metal 绘制。移动后半段由 Core Animation 插值到正视眼型，落位后交回常规表情。首页在开屏下方布局，同一窗口的导航栏几何就绪后由 MascotVisualTransfer 接管位移与缩放。未取得可用落点或禁止移动时直接交还首页，启动流程不等待锚点。
 - 主 App 的小球由 Swift 和 MetalKit 绘制。正式入口为 `Together/Features/BrandMascot/Metal/Mascot.metal`，主程序的默认 Metal 库提供 OneTwo、Theatre 和 Duet 三组顶点与片段函数。工程不依赖第三方动画运行库，历史工程及试演仅存放于 `docs/design/brand-mascot/`。Widget 与灵动岛复用 `TaskFollowMascotView` 的静态矢量图，扩展不创建画布。
-- 根级 `MascotPlaybackSession` 持有唯一导航角色。`MascotVisualTransfer` 在同一个 `MascotArtworkView` 内协调 `MascotRuntime`、`MascotCanvas` 及开屏、确认两处原生眼型。首页与全屏编辑的原生 toolbar 只提供真实布局锚点。移动期间把同一视图暂移到当前window的非交互UIView承接层；入场在真实目标几何就绪后只启动一次 UIKit 属性动画，以原生转场时长作为节奏依据，原生 coordinator 观察取消；全屏返回由 animateAlongsideTransition(in:) 协调，待办行内展开保持首页锚点与播放所有权。入场启动前检查 UIView.areAnimationsEnabled，若布局事务关闭动画，则合并安排到主队列后重新读取几何，且由转场 UUID 拦截过期启动；不能在禁动画事务内启动属性动画。编辑姿态与真实输入在获得编辑所有权时立即生效，onDock 只确认实际挂载，不再控制拿笔时机；页面 didAppear 和坐标状态完成不能替代实际停靠。结束再归入对应锚点；颜色更新不重建角色。首次目标frame通过presentationController最终frame映射，不能使用处于Zoom中的窗口坐标作为终点。
+- 根级 `MascotPlaybackSession` 持有唯一导航角色。`MascotVisualTransfer` 在同一个 `MascotArtworkView` 内协调 `MascotRuntime`、`MascotCanvas` 及开屏、确认两处原生眼型。首页与全屏编辑的原生 toolbar 提供真实布局锚点，绘制层始终不参与命中。移动期间把同一视图暂移到当前window的非交互UIView承接层；入场在真实目标几何就绪后只启动一次 UIKit 属性动画，以原生转场时长作为节奏依据，原生 coordinator 观察取消；全屏返回由 animateAlongsideTransition(in:) 协调，待办行内展开保持首页锚点与播放所有权。入场启动前检查 UIView.areAnimationsEnabled，若布局事务关闭动画，则合并安排到主队列后重新读取几何，且由转场 UUID 拦截过期启动；不能在禁动画事务内启动属性动画。编辑姿态与真实输入在获得编辑所有权时立即生效，onDock 只确认实际挂载，不再控制拿笔时机；页面 didAppear 和坐标状态完成不能替代实际停靠。结束再归入对应锚点；颜色更新不重建角色。首次目标frame通过presentationController最终frame映射，不能使用处于Zoom中的窗口坐标作为终点。
 - 首页保留 `40pt` 主体；创建/详情仅在原生 principal 导航标题旁持有一个 `30pt` 主体（完整画板约 `41.7pt`），控制器与输入会话身份不随标题或保存状态重建；正文不保留第二份角色实例。
-- `MascotBehaviorState` 按编辑、处理、逾期、静候的优先顺序派生表现。输入只来自当前编辑会话真实的文本变更，停顿 0.9 秒转回持笔。日常表情间隔 6～11 秒，保持 1～1.5 秒且不连续重复。`MascotController` 只保留一个截止时间任务。滚动和减速由 ScrollPhase 在边界上报，延后日常表情。短反馈共用 4 秒冷却，丢弃错过的事件。
-- `MascotMotion` 在目标变化时采样正在显示的眼睛和双手，保留书写节奏与被打断的姿态。动画使用画布局部单调时钟。`MascotFrame` 与 GPU 输入同为 9 个 float4，按屏幕时钟绘制，不通过 Observation、布局或业务调用驱动帧。管线由 `MascotPipelines` 按需异步缓存。首帧完成前保留静态素材，原生交接期间保留上一帧。离开窗口停止绘制，后台、应用锁、减少动态效果、低电量及严重或临界热状态下暂停，失败或降级时使用当前主题静态图。恢复时不补播。
+- `MascotBehaviorState` 按编辑、处理、逾期、静候的优先顺序派生表现。输入只来自当前编辑会话真实的文本变更，停顿 0.9 秒转回持笔。12 种待机动作按 0、15、42 秒安静时长分层，随机避开最近三种。普通间隔 6～11 秒，较长动作或故事结束后间隔 11～18 秒。叩叩和藏心只由互动触发。`MascotController` 只保留一个截止时间任务。滚动和减速由 ScrollPhase 在边界上报，延后日常表情。短反馈共用 4 秒冷却，丢弃错过的事件。
+- `MascotMotion` 在目标变化时采样正在显示的眼睛和双手，保留书写节奏与被打断的姿态。动画使用画布局部单调时钟。`MascotFrame` 与 GPU 输入同为 14 个 float4（224 字节），含日常动作、手腕与触摸输入，按屏幕时钟绘制，不通过 Observation、布局或业务调用驱动帧。管线由 `MascotPipelines` 按需异步缓存。首帧完成前保留静态素材，原生交接期间保留上一帧。离开窗口停止绘制，后台、应用锁、减少动态效果、低电量及严重或临界热状态下暂停，失败或降级时使用当前主题静态图。恢复时不补播。
+- `MascotHomeControl` 在主页右上角单独占用 44pt 命中区。触摸与 VoiceOver 共用会话校验，切页、遮挡、进入编辑或播放许可变化会取消接触。普通松手提供 4 秒标题入口，静态时直接进入剧场。正文的 `MascotPageObservation` 只观察触摸，始终不接管手势，也不延迟或取消控件事件。拖动仅在开始和结束改变页面状态，方向采样直接更新局部弹簧。
+- 今日待办加载完成且可见、安静、画布正在绘制时，`MascotStoryBook` 按本地日历选择下一幕。时段以 11、14、18 时和午夜为界，换段至少间隔 20 分钟，或间隔满 2 小时。蝴蝶过后跨天且满 8 小时重开。每次起演后本次会话 90 秒内不重试章节。`MascotStoryRun` 逐场隔离收尾帧的显示回调，要求连续绘制并达到播放截止时间，遮挡、切页或操作打断不记账。仅在本机 UserDefaults 保存上次完播章节、时间和独立回礼时间。
+- `HomeViewModel.isFinalCheckToday` 将当天在列表内勾选并保存成功的事件与合并计数版本、空间及任务绑定。行还在划除时允许已保存的完成动画，落位后核对完成时间和操作者。真实 +N 浮起后约 1.24 秒再核对，回礼期间新增今日任务、恢复、改期、切页或接触均使旧事件失效。回礼每日最多完播一次，不修改四幕书签。无计数上浮时不补播。
 - 待办小球跟随真实 `HomeCompletionFeedback.pulse`，定期只响应本地完成，截图仅响应 `galleryControl` 的成功完成。子任务沿用行内进度与接星。今日待办进入一段逾期时只擦汗一次。逾期面板本地完成最后一项或全部改回今天才登记放松事件，面板收起后核对日期、数量、在途结果和可见性并一次消费。单项改期走修改提示。切页、后台或锁定使旧结果失效。
 - `TaskUpdateFeedback` 比较保存前后快照中的日期、时间、相对提醒、优先级、关注、标题、备注和子任务，定期任务同时覆盖周期和推迟；忽略更新时间等元数据。待办和定期卡片展开时只累计本地保存成功的字段，进入同一任务详情保留累计结果。收起后合并提示净变化，左滑紧急在交接结束后消费。其他详情仅在显式保存成功并返回原生页面后一次消费，其他快捷操作在成功后消费。保存开始捕获反馈 generation，后台、锁定和切换根模式时清除已有事件并拦截在途旧结果；取消、失败、无净变化、完成前保存、创建与同步刷新不产生修改提示。
 - 任务结果胶囊由既有 `MascotVisualTransfer` 在原window承接层中承载，`TaskUpdateNotice` 是原生UIView表面，唯一 `MascotArtworkView` 临时移入其左端；胶囊底色、眼色与常规画面共用 `MascotPalette`。胶囊确认期间在同一 artwork 内由 `MascotConfirmationView` 承接原生路径动画：展开期间短淡变归一到双眼，展开完成后保留180ms双眼，再收拢起笔、沿短边与长边画勾；阅读结束后先沿现有路径逆向收笔200ms，再从起笔点舒展双眼160ms并停留180ms，再收缩胶囊，再短淡变交回导航小球。被覆盖时保留交接瞬间的画面并暂停 Metal 绘制；路径关键帧只在阶段边界生成，由Core Animation播放，不向Observation发布帧。`MascotConfirmationMotion` 定义纯几何与绘制顺序；结果替换不重播已开始的勾，收缩中替换从当前呈现姿态接续，取消与系统降级清理路径动画。还原与表情停留期间的延迟收缩由可取消Task和事件UUID共同隔离，任何替换或取消都不得让旧等待收缩新胶囊。`MascotNoticeState` 按事件UUID隔离替换、取消与迟到完成；`MascotPlaybackSession` 仅在实际展开完成后启动可取消阅读计时。原生导航尚未停靠首页时保留最新待展示结果，后台/锁定/导航开始取消。胶囊尺寸来自实际锚点画板中的球体边界，文本测量只在内容/主题变化时执行；UIViewPropertyAnimator同时改变位置与宽度，不缩放文本或眼睛。
-- App 内 `ScreenshotCaptureView` 与设置中的 `MascotTheatreView` 在导航角色被覆盖时各自使用独立局部画布，共用渲染管线与播放许可。截图等待以选区为标识，重选、输入、拖动和离开取消本次展示，不延后 OCR 或写入草稿。剧场以 `MascotTheatreClock` 控制播放时间，雨、花、蝴蝶共用场景相位，特别篇在同一目标的两个视口绘制。触摸只改变局部弹簧参数。常规请求 30fps，按住及松开回弹期间请求 60fps。降低动态效果时只显示故事封面。离屏验证方法见 [正式小球检查](docs/design/brand-mascot/2026-12-22-flat-metal/Production/README.md)。
+- App 内 `ScreenshotCaptureView` 与从首页或设置打开的 `MascotTheatreView` 在导航角色被覆盖时各自使用独立局部画布，共用渲染管线与播放许可。截图等待以选区为标识，重选、输入、拖动和离开取消本次展示，不延后 OCR 或写入草稿。剧场以 `MascotTheatreClock` 控制播放时间，雨、花、蝴蝶共用场景相位，特别篇在同一目标的两个视口绘制。触摸只改变局部弹簧参数。常规请求 30fps，按住及松开回弹期间请求 60fps。降低动态效果时只显示故事封面。离屏验证方法见 [正式小球检查](docs/design/brand-mascot/2026-12-22-flat-metal/Production/README.md)。
 
 ### 连续形变与页面转场
 

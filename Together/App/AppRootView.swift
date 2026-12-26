@@ -42,7 +42,7 @@ struct HomeRootContent: View {
     @Environment(\.scenePhase) private var scenePhase
     let mascotSession: MascotPlaybackSession
     @State private var isHomeMascotInteracting = false
-    @GestureState private var isFollowingDrag = false
+    @State private var isFollowingDrag = false
     @State private var theatreInvitation: UUID?
     @State private var pendingGift: UInt64?
     @State private var rootNavigationPath = NavigationPath()
@@ -134,9 +134,9 @@ struct HomeRootContent: View {
                                 loadReview: appContext.profileViewModel.executionReview,
                                 loadTaskReview: appContext.profileViewModel.taskLifecycleReview
                             )
+                            .homeCompletionZoom(in: completionTransition, reduceMotion: reduceMotion)
                         case .mascotTheatre:
                             MascotTheatreView()
-                            .homeCompletionZoom(in: completionTransition, reduceMotion: reduceMotion)
                         }
                     }
             }
@@ -154,7 +154,8 @@ struct HomeRootContent: View {
             .environment(completionFeedback)
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
                 completionFeedback.reset()
-                pendingGift = nil
+                discardGift()
+                homeMascot.recordUserActivity()
                 Task { await appContext.homeViewModel.refreshCompletionCounts() }
             }
         }
@@ -201,6 +202,9 @@ struct HomeRootContent: View {
         return presentedRootContent
         .onChange(of: isHomeSurfaceVisible) { _, visible in
             if !visible { screenshotPeek = nil }
+        }
+        .onChange(of: observesPageTouches) { _, enabled in
+            if !enabled { isFollowingDrag = false }
         }
         .onChange(of: galleryItem?.id) { _, id in
             if id != nil { mascotSession.cancelUpdateNotice() }
@@ -254,6 +258,7 @@ struct HomeRootContent: View {
             appContext.homeViewModel.cancelBatchSelection()
             invalidateUpdateAttention()
             isHomeMascotInteracting = false
+            isFollowingDrag = false
             recordHomeMascotActivity(changedPage: true)
             let x: Float = switch displayedRootSurface {
             case .today: -0.94
@@ -275,7 +280,7 @@ struct HomeRootContent: View {
         .onChange(of: mascotSession.animationAllowed) { _, allowed in
             if !allowed {
                 theatreInvitation = nil
-                pendingGift = nil
+                discardGift()
             }
         }
         .onChange(of: completionFeedback.pulse?.id) { _, id in
@@ -291,8 +296,16 @@ struct HomeRootContent: View {
             do { try await Task.sleep(for: .seconds(MascotFeedback.Kind.count.duration + 0.16)) }
             catch { return }
             guard pendingGift == revision, !Task.isCancelled else { return }
-            pendingGift = nil
             if canReceiveGift(revision) { homeMascot.offerGift() }
+            if homeMascot.presentation.episode != .gift { pendingGift = nil }
+        }
+        .onChange(of: pendingGift.map(canReceiveGift)) { _, eligible in
+            guard eligible == false else { return }
+            pendingGift = nil
+            if homeMascot.presentation.episode == .gift { homeMascot.recordUserActivity() }
+        }
+        .onChange(of: pendingGift == nil ? nil : homeMascot.presentation.episode) { old, next in
+            if old == .gift && next != .gift { pendingGift = nil }
         }
         .onChange(of: appContext.homeViewModel.galleryCompletionRevision) { _, _ in
             if displayedRootSurface == .screenshots { respondToCompletion(.acknowledge) }
@@ -349,6 +362,7 @@ struct HomeRootContent: View {
             onInteractionChanged: updateHomeMascotInteraction,
             onReadTask: {
                 guard canGreetMascot else { return }
+                if UIAccessibility.isVoiceOverRunning { recordHomeMascotActivity() }
                 mascotSession.followPage(SIMD2(-0.78, -0.98), duration: 1.35)
             },
             onDateHeaderChanged: {
@@ -356,25 +370,17 @@ struct HomeRootContent: View {
                 mascotSession.followPage(SIMD2(-0.98, -0.32), duration: 0.62)
             }
         )
-        .simultaneousGesture(
-            TapGesture().onEnded { recordHomeMascotActivity() },
-            isEnabled: !isCompletionMenuPresented
-        )
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 10)
-                .updating($isFollowingDrag) { _, tracking, _ in
-                    if !tracking { tracking = true }
-                }
-                .onChanged { drag in
-                    guard screenshotPeek == nil, !appContext.homeViewModel.isBatchSelecting else { return }
-                    // Direct the local pose clock only. No state publication from drag samples.
-                    let x = Float(max(-1, min(0.18, drag.translation.width / 160 - 0.52)))
-                    let y = Float(max(-1, min(0.18, -drag.translation.height / 175 - 0.54)))
-                    mascotSession.followPage(SIMD2(x, y), duration: 0.32)
-                }
-                .onEnded { _ in recordHomeMascotActivity() },
-            isEnabled: !isCompletionMenuPresented
-        )
+        .gesture(MascotPageObservation(
+            enabled: observesPageTouches,
+            activity: { recordHomeMascotActivity() },
+            dragging: { isFollowingDrag = $0 },
+            look: { mascotSession.followPage($0, duration: 0.32) }
+        ))
+    }
+
+    private var observesPageTouches: Bool {
+        homeMascotContext.isVisible && !isCompletionMenuPresented && screenshotPeek == nil
+            && !appContext.homeViewModel.isBatchSelecting && mascotSession.animationAllowed
     }
 
     private var galleryItem: ScreenshotPeek? {
@@ -388,11 +394,11 @@ struct HomeRootContent: View {
         openComposer(displayedRootSurface.composer)
     }
 
-    private func refreshHomeMascotContext() {
+    private func refreshHomeMascotContext(changedPage: Bool = false) {
         let context = homeMascotContext
         if !context.isVisible { isHomeMascotInteracting = false }
         mascotSession.updateHomeContext(context, observingToday: displayedRootSurface == .today
-            && appContext.homeViewModel.isViewingToday)
+            && appContext.homeViewModel.isViewingToday, changedPage: changedPage)
     }
 
     private func respondToCompletion(_ kind: MascotFeedback.Kind) {
@@ -415,10 +421,15 @@ struct HomeRootContent: View {
         refreshHomeMascotContext()
     }
 
-    private func recordHomeMascotActivity(changedPage: Bool = false) {
+    private func discardGift() {
+        appContext.homeViewModel.discardFinalCheck()
         pendingGift = nil
+    }
+
+    private func recordHomeMascotActivity(changedPage: Bool = false) {
+        discardGift()
         theatreInvitation = nil
-        refreshHomeMascotContext()
+        refreshHomeMascotContext(changedPage: changedPage)
         homeMascot.recordUserActivity(changedPage: changedPage)
     }
 
@@ -471,12 +482,8 @@ struct HomeRootContent: View {
                          subtitle: item.flatMap { heading?.subtitle(index: $0.currentIndex, count: $0.ids.count) },
                          mascot: mascotSession, hidden: hidden || item?.zoomed == true,
                          interactive: canGreetMascot, invited: theatreInvitation != nil,
-                         invite: {
-                             if canGreetMascot {
-                                 pendingGift = nil
-                                 theatreInvitation = UUID()
-                             }
-                         },
+                         onContact: discardGift,
+                         invite: { if canGreetMascot { theatreInvitation = UUID() } },
                          openTheatre: openMascotTheatre)
     }
 
@@ -755,6 +762,7 @@ struct HomeToolbarTitle: ToolbarContent {
     let hidden: Bool
     let interactive: Bool
     let invited: Bool
+    let onContact: () -> Void
     let invite: () -> Void
     let openTheatre: () -> Void
 
@@ -801,7 +809,7 @@ struct HomeToolbarTitle: ToolbarContent {
                 .frame(width: 44, height: 44)
                 .overlay {
                     if interactive {
-                        MascotHomeControl(session: mascot, invite: invite, openTheatre: openTheatre)
+                        MascotHomeControl(session: mascot, onContact: onContact, invite: invite, openTheatre: openTheatre)
                             .frame(width: 44, height: 44)
                     }
                 }

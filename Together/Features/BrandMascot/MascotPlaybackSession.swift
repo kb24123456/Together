@@ -50,33 +50,41 @@ final class MascotPlaybackSession {
         MascotEditorHandle(session: self, id: id)
     }
 
-    func updateHomeContext(_ context: MascotContext, observingToday: Bool = true) {
+    func updateHomeContext(_ context: MascotContext, observingToday: Bool = true, changedPage: Bool = false) {
         if observingToday && !context.hasOverdueTasks { runtime.observeNoOverdueTasks() }
         homeContext = context
-        if !context.isVisible || context.isInteracting { cancelContact() }
+        if changedPage || !context.isVisible || context.isInteracting { cancelContact() }
         if !context.isVisible { cancelUpdateNotice() }
         if !isEditing || ownership.isReturning { applyContext() }
     }
 
-    func press(_ point: SIMD2<Float>, from id: UUID, began: Bool) {
+    func press(_ point: SIMD2<Float>, from id: UUID, began: Bool) -> Bool {
         if began {
-            guard animationAllowed, surfaceVisible, homeContext.isVisible,
-                  !isEditing, !homeContext.isInteracting, !isShowingUpdateNotice else { return }
+            guard contactOwner == nil, surfaceVisible, homeContext.isVisible,
+                  !isEditing, !homeContext.isInteracting, !isShowingUpdateNotice else { return false }
             contactOwner = id
-            applyContext()
+            if animationAllowed { applyContext() }
         }
-        guard contactOwner == id else { return }
-        runtime.press(point, began: began)
+        guard contactOwner == id else { return false }
+        if animationAllowed { runtime.press(point, began: began) }
+        return true
     }
 
-    func release(from id: UUID, cancelled: Bool) {
-        guard contactOwner == id else { return }
+    @discardableResult
+    func release(from id: UUID, cancelled: Bool, reply: MascotIdleExpression? = nil) -> Bool {
+        guard contactOwner == id else { return false }
+        contactOwner = nil
+        guard animationAllowed else { return !cancelled }
         let isTap = !cancelled && runtime.isTap
         let isHug = !cancelled && runtime.isHug
-        contactOwner = nil
         applyContext()
+        if let reply, !cancelled {
+            runtime.release(cancelled: true)
+            return controller.answerContact(reply)
+        }
         let alternate = (isTap && controller.answerTap()) || (isHug && controller.answerContact(.heart))
         runtime.release(cancelled: cancelled || alternate)
+        return !cancelled
     }
 
     private func cancelContact() {
@@ -121,7 +129,7 @@ final class MascotPlaybackSession {
         self.isDark = isDark
         self.surfaceVisible = surfaceVisible
         if !surfaceVisible { cancelUpdateNotice() }
-        if !animationAllowed || !surfaceVisible, contactOwner != nil {
+        if self.animationAllowed != animationAllowed || !surfaceVisible, contactOwner != nil {
             cancelContact()
             applyContext()
         }

@@ -9,7 +9,8 @@
   - 待办跟随实际浮起的 +N，定期完成短抱星，截图待办完成单眨眼。共用 4 秒冷却。子任务只在行内接星。今日逾期首次擦汗，面板手动完成最后一项或全部成功改回今天后松口气。截图等待约 0.8 秒才托腮。设置 → 关于一二 → [小球剧场](../Together/Features/BrandMascot/Theatre/MascotTheatreView.swift)包含 33 秒八段正片与 12.8 秒特别篇。下述首页互动取代此前仅限剧场的规则。
   - **2026-12-26 第六至八阶段**  三个主页有 12 种分层待机动作，避开最近三种。短暂打盹会自己醒，逾期擦汗后恢复普通眼神。[首页触摸](../Together/Features/BrandMascot/MascotHomeControl.swift)在 44pt 独立命中区响应轻点、双击叩叩、按住约 1.2 秒松手藏心和揉动。松手后标题暂时提供 4 秒剧场入口，静态策略下直接进入。[日常绘制](../Together/Features/BrandMascot/Metal/MascotDaily.h)复用剧场骨架，眼神跟随翻页、拖动、日期标题和展开阅读。
   - [本机故事进度](../Together/Features/BrandMascot/MascotStory.swift)只记录上次完整演出的章节、时间与独立回礼时间。今日待办安静时依序躲雨、发芽、开花、蝴蝶。换时段至少隔 20 分钟，或间隔 2 小时。演完后跨天且满 8 小时才重开。中断不推进，开始后 90 秒内不重试。仅本地勾选今天最后一项、无逾期且合并计数真实浮起后再次核对，才有每日回礼。进度不进入任务库、CloudKit 或 Widget。
-  - 阶段实现时主 App 2.0（64）无签名 Debug 测试构建、Release 及 Demo 2.0（59）通过，核对三个包的 6 个 Metal 入口、故事键和首页交互标识。Mac 隔离运行 99 项检查（含画布替身与提取方法的模拟存储检查），GPU 检查 24,836 帧，正片与特别篇仍与 C3 参考一致。iOS 测试仅编译。用户曾安装前一版，这三阶段未安装或部署。真机需核对原生工具栏命中、行滑动、编辑返回、VoiceOver、帧率及功耗。
+  - 12 月 26 日复核。正文用 `MascotPageObservation` 观察触摸，不参与手势竞争。触摸与 VoiceOver 共用会话，切页或切换静态模式取消旧接触。剧场使用普通导航，执行回顾恢复完成菜单 Zoom。每次演出独立核对连续绘制、收尾帧显示与截止时间。回礼在内存中核对本地完成的任务、空间、时间及操作者，计数前接触或演出中失效均取消，不改变任务写入。
+  - 复核后主 App 2.0（64）无签名 Debug 测试构建、Release 及 Demo 2.0（59）通过。核对三个包的 6 个 Metal 入口、故事及首页交互标识。Mac 隔离 101 项通过，含画布替身及提取会话、首页方法的模拟检查。GPU 离屏 24,836 帧，正片与特别篇仍与 C3 参考一致。iOS 单元测试只编译，UI 测试只做类型检查。此前安装的版本不能代表本阶段，未安装或部署新包。真机需核对原生工具栏命中、行滑动、编辑返回、跨时段完播、VoiceOver、帧率和功耗。
 
 - **2026-12-21 App 内任务完成反馈**  [TaskCompletionMark](../Together/Core/DesignSystem/TaskCompletionMark.swift) 和 [TaskCompletion.metal](../Together/Core/DesignSystem/TaskCompletion.metal) 统一待办、定期、逾期、截图、详情及子任务。采用增强光环、等宽轻挑收笔和三颗微光，约 500ms，主任务成功后保留约 680ms 的展示时间。恢复和减少动态效果用淡变，历史记录静态展示。取代早期独立填充和系统 Draw On 动画。
   - [HomeViewModel](../Together/Features/Home/HomeViewModel.swift) 防止重载提前移走其他正在播放的行。[ScreenshotGallery](../Together/Features/Home/ScreenshotGallery.swift) 在查询更新时保留点按的卡片到反馈结束。逾期保存失败保留原行。Widget、实时活动和持久化逻辑不变。
