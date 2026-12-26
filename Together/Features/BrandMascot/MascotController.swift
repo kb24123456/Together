@@ -17,13 +17,21 @@ final class MascotController {
     @ObservationIgnored private var random = SystemRandomNumberGenerator()
     @ObservationIgnored private var deadlineTask: Task<Void, Never>?
     @ObservationIgnored var onPresentationChange: (() -> Void)?
+    @ObservationIgnored private let stories: MascotStoryBook?
+    @ObservationIgnored var canPlayStory: (() -> Bool)?
+    @ObservationIgnored var didPlayStory: ((MascotEpisode) -> Bool)?
+
+    init(stories: MascotStoryBook? = nil) {
+        self.stories = stories
+    }
 
     func updateContext(
         isVisible: Bool,
         isEditing: Bool = false,
         isProcessing: Bool = false,
         hasOverdueTasks: Bool = false,
-        isInteracting: Bool = false
+        isInteracting: Bool = false,
+        allowsStories: Bool = false
     ) {
         behavior.updateContext(
             MascotContext(
@@ -31,7 +39,8 @@ final class MascotController {
                 isEditing: isEditing,
                 isProcessing: isProcessing,
                 hasOverdueTasks: hasOverdueTasks,
-                isInteracting: isInteracting
+                isInteracting: isInteracting,
+                allowsStories: allowsStories
             ),
             at: Self.now
         )
@@ -43,8 +52,8 @@ final class MascotController {
         refresh()
     }
 
-    func recordUserActivity() {
-        behavior.recordUserActivity(at: Self.now)
+    func recordUserActivity(changedPage: Bool = false) {
+        behavior.recordUserActivity(at: Self.now, changedPage: changedPage)
         refresh()
     }
 
@@ -58,18 +67,29 @@ final class MascotController {
         refresh()
     }
 
-    func requestAcknowledgement() {
-        behavior.requestFeedback(.acknowledge, at: Self.now)
+    func requestFeedback(_ kind: MascotFeedback.Kind) {
+        behavior.requestFeedback(kind, at: Self.now)
         refresh()
     }
 
-    func requestCelebration() {
-        behavior.requestFeedback(.celebrate, at: Self.now)
+    func answerTap() -> Bool {
+        guard behavior.answerTap(at: Self.now, using: &random) else { return false }
         refresh()
+        return true
     }
 
-    func requestNoticeResult() {
-        behavior.requestFeedback(.noticeResult, at: Self.now)
+    @discardableResult
+    func answerContact(_ reply: MascotIdleExpression) -> Bool {
+        guard behavior.answerContact(reply, at: Self.now) else { return false }
+        refresh()
+        return true
+    }
+
+    func offerGift() {
+        let now = Self.now
+        guard let stories, canPlayStory?() == true, stories.canGiveGift(at: .now),
+              behavior.beginEpisode(.gift, at: now) else { return }
+        stories.began(at: now)
         refresh()
     }
 
@@ -79,7 +99,16 @@ final class MascotController {
         deadlineTask?.cancel()
         deadlineTask = nil
         let now = Self.now
-        behavior.advanceIdleExpression(at: now, using: &random)
+        if let stories {
+            if let finished = behavior.finishedEpisode(at: now) {
+                if didPlayStory?(finished) == true { stories.finish(finished, at: .now) }
+            } else if behavior.isStoryOpportunity(at: now), canPlayStory?() == true,
+                      let next = stories.nextChapter(at: .now, uptime: now),
+                      behavior.beginEpisode(next, at: now) {
+                stories.began(at: now)
+            }
+        }
+        behavior.advanceIdleExpression(at: now, localHour: Calendar.current.component(.hour, from: .now), using: &random)
         let next = behavior.presentation(at: now)
         if next != presentation {
             presentation = next

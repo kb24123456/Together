@@ -250,6 +250,47 @@ final class TogetherUITests: XCTestCase {
     }
 
     @MainActor
+    func testTitleFlagClearsUrgencyWithoutTogglingDisclosureOrFollow() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let row = app.buttons.matching(NSPredicate(format: "label == %@", "展开任务")).firstMatch
+        try XCTSkipUnless(row.wait(for: \.isHittable, toEqual: true, timeout: 10), "需要可见的普通待办")
+        let flag = app.buttons["together.todo.titleClearUrgency"]
+        let ball = app.buttons["together.todo.titleUnfollow"]
+        try XCTSkipUnless(!flag.exists && !ball.exists, "需要没有紧急或已关注任务的测试列表")
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+        let urgent = app.buttons["紧急"]
+        let follow = app.buttons["together.todo.followToggle"]
+        let edit = app.buttons["together.todo.edit"]
+        try XCTSkipUnless(follow.wait(for: \.isHittable, toEqual: true, timeout: 3), "需要可关注的任务")
+        follow.tap()
+        XCTAssertTrue(ball.waitForExistence(timeout: 3))
+        for expanded in [true, false] {
+            XCTAssertTrue(urgent.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+            urgent.tap()
+            XCTAssertTrue(flag.wait(for: \.isHittable, toEqual: true, timeout: 3))
+            if !expanded {
+                app.buttons["收起任务"].coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+                XCTAssertTrue(edit.waitForNonExistence(timeout: 3))
+            }
+            XCTAssertGreaterThanOrEqual(flag.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(flag.frame.height, 44)
+            XCTAssertFalse(flag.frame.intersects(ball.frame))
+            flag.tap()
+            XCTAssertTrue(flag.waitForNonExistence(timeout: 3))
+            XCTAssertTrue(ball.exists)
+            if expanded {
+                XCTAssertEqual(urgent.value as? String, "已关闭")
+                XCTAssertTrue(edit.isHittable)
+            } else {
+                XCTAssertFalse(edit.waitForExistence(timeout: 0.6))
+            }
+        }
+        ball.tap()
+        XCTAssertTrue(ball.waitForNonExistence(timeout: 3))
+    }
+
+    @MainActor
     func testInlineUrgencyDoesNotReplaceEditorOrPromptOnCollapse() throws {
         let app = XCUIApplication()
         app.launch()
@@ -400,6 +441,29 @@ final class TogetherUITests: XCTestCase {
         XCTAssertFalse(app.navigationBars.buttons["together.settings.close"].exists)
         settings.tap()
         XCTAssertTrue(app.navigationBars.buttons["together.settings.close"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testHomeMascotOffersTheatreAndReturnsToTheSameTab() {
+        let app = XCUIApplication()
+        app.launch()
+        let tabs = app.descendants(matching: .any)["together.home.tabs"]
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10))
+        tabs.buttons["定期"].tap()
+        let ball = app.buttons["together.home.mascot"]
+        XCTAssertTrue(ball.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertGreaterThanOrEqual(ball.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(ball.frame.height, 44)
+        ball.tap()
+        let shortcut = app.buttons["together.home.mascot.theatre"]
+        // The static policy bypasses the animated greeting.
+        if shortcut.wait(for: \.isHittable, toEqual: true, timeout: 1.5) {
+            shortcut.tap()
+        }
+        let theatre = app.navigationBars["小球剧场"]
+        XCTAssertTrue(theatre.waitForExistence(timeout: 4))
+        theatre.buttons.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["together.home.title"].wait(for: \.label, toEqual: "定期", timeout: 5))
     }
 
     @MainActor

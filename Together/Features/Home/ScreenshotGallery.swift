@@ -404,7 +404,7 @@ private struct ScreenshotGalleryCanvas: View {
         HomeInteractionFeedback.completion()
         completing[entry.id] = entry
         Task {
-            await viewModel.completeItem(entry.id, trigger: .expandedControl)
+            await viewModel.completeItem(entry.id, trigger: .galleryControl)
             completing[entry.id] = nil
         }
     }

@@ -1,6 +1,6 @@
 import UIKit
 
-/// A temporary native face in the existing artwork, not another Rive renderer.
+/// The temporary native face uses the same silhouette as the moving artwork.
 @MainActor
 final class MascotConfirmationView: UIView {
     enum Phase { case idle, ready, confirming, restoring, suppressed }
@@ -8,7 +8,6 @@ final class MascotConfirmationView: UIView {
     private let mainStroke = CAShapeLayer()
     private let secondaryStroke = CAShapeLayer()
     private var generation = UUID()
-    override class var layerClass: AnyClass { CAGradientLayer.self }
 
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
@@ -32,13 +31,8 @@ final class MascotConfirmationView: UIView {
     func configure(isDark: Bool) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let gradient = layer as! CAGradientLayer
-        gradient.colors = isDark
-            ? [UIColor(white: 240 / 255, alpha: 1).cgColor, UIColor(white: 213 / 255, alpha: 1).cgColor]
-            : [UIColor(white: 16 / 255, alpha: 1).cgColor, UIColor(white: 3 / 255, alpha: 1).cgColor]
-        gradient.startPoint = CGPoint(x: 0.5, y: 0)
-        gradient.endPoint = CGPoint(x: 0.5, y: 1)
-        let color = isDark ? UIColor(white: 0.106, alpha: 1) : .white
+        backgroundColor = MascotPalette.body(dark: isDark)
+        let color = MascotPalette.eyes(dark: isDark)
         mainStroke.strokeColor = color.cgColor
         secondaryStroke.strokeColor = color.cgColor
         CATransaction.commit()

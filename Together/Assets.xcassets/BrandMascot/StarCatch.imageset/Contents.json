@@ -1,7 +1,7 @@
 {
   "images": [
     {
-      "filename": "tears.png",
+      "filename": "Star-Light.png",
       "idiom": "universal"
     },
     {
@@ -11,7 +11,7 @@
           "value": "dark"
         }
       ],
-      "filename": "tears-white.png",
+      "filename": "Star-Dark.png",
       "idiom": "universal"
     }
   ],

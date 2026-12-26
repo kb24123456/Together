@@ -166,12 +166,46 @@ extension TaskSwipeMotionTests {
                 #expect(phase(.follow(true), reduced: true) == .reduced)
                 #expect(phase(.follow(false)) == .shrinking)
                 #expect(phase(.follow(false), reduced: true) == .reduced)
-                #expect(phase(.urgent(false)) == .tap)
-                #expect(phase(.urgent(true)) == .tap)
+                #expect(phase(.urgent(false)) == .shrinking)
+                #expect(phase(.urgent(true)) == .awaitingTarget)
+                #expect(phase(.urgent(false), reduced: true) == .reduced)
+                #expect(phase(.urgent(true), reduced: true) == .reduced)
+                let phaseWithFlag = Feedback(action: .urgent(true), followed: followed, urgent: true,
+                                             hasTarget: ready, reduced: false)
+                #expect(phaseWithFlag == (ready ? .flying : .awaitingTarget))
             }
         }
         #expect(TaskSwipeMotion.rowDuration <= TaskSwipeMotion.flightDuration)
         #expect(TaskSwipeMotion.launchDelay + TaskSwipeMotion.flightDuration < TaskSwipeMotion.totalDuration)
+    }
+
+    @Test func adjacentBadgeTargetsSplitInTheGapAndContainBothIcons() {
+        let flag = TaskSwipeMotion.titleFlagWidth
+        let ball = TaskSwipeMotion.ballDiameter
+        let gap = TaskSwipeMotion.gap
+        let hit = TaskSwipeMotion.hit
+        let split = (flag + gap + ball) / 2 - TaskSwipeMotion.badgeCenterCorrection
+        #expect(split == flag + gap / 2)
+        #expect(split - hit <= 0)
+        #expect(split + hit >= flag + gap + ball)
+        #expect(hit >= 44)
+    }
+
+    @Test func flagUsesItsOwnButtonAndLeavesTheFollowBadgeInTheTitle() {
+        for rtl in [false, true] {
+            for width: CGFloat in [258, 338, 780] {
+                let row = CGRect(x: -108, y: 30, width: width, height: 70)
+                for x: CGFloat in [58, width / 2, width - 45] {
+                    let marker = CGRect(x: row.minX + x, y: 10, width: 15, height: 16)
+                    let move = TaskSwipeMotion.landingX(row: row, marker: marker, rightToLeft: rtl, flag: true)
+                    let start = rtl ? row.minX + 29 : row.maxX - 29
+                    #expect(start + move == marker.midX)
+                }
+            }
+        }
+        for urgent in [false, true] {
+            #expect(!TaskSwipeMotion.reservesTitleSlot(action: .urgent(urgent), followed: true, travel: 108))
+        }
     }
 
     @Test func unfollowSpringsOnceThenShrinksToADotBeforeFading() {

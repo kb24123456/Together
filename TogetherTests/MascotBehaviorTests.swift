@@ -116,7 +116,87 @@ struct MascotBehaviorTests {
         controller.setPlaybackAllowed(false)
     }
 
-    @Test func visibleIdleNeverEntersSleepRegardlessOfElapsedTime() {
+    @Test func overdueCapsuleDoesNotPreventQuietMoments() throws {
+        var behavior = activeBehavior()
+        var random = SeededRandom()
+        behavior.updateContext(.init(isVisible: true, hasOverdueTasks: true), at: 0)
+        behavior.advanceIdleExpression(at: 0, using: &random)
+        let deadline = try #require(behavior.nextDeadline(after: 0))
+        #expect(MascotBehaviorState.idleExpressionDelay.contains(deadline))
+        behavior.advanceIdleExpression(at: deadline, using: &random)
+        let during = behavior.presentation(at: deadline)
+        #expect(during.mode == 2)
+        #expect(during.expression != 0)
+        behavior.recordUserActivity(at: deadline + 0.1)
+        #expect(behavior.presentation(at: deadline + 0.1).expression == 0)
+    }
+
+    @Test func tappedGreetingsVaryAndCannotReplaceRealFeedback() {
+        var random = SeededRandom()
+        var state = activeBehavior()
+        var seen = Set<Int>()
+        for k in 0..<40 {
+            let t = Double(k) * 2
+            state.recordUserActivity(at: t)
+            _ = state.answerTap(at: t, using: &random)
+            seen.insert(state.presentation(at: t).expression)
+        }
+        #expect(seen.count >= 4 && seen.contains(0))
+        #expect(state.requestFeedback(.count, at: 90) == true)
+        #expect(!state.answerTap(at: 90.2, using: &random))
+        state.updateContext(.init(isVisible: true, isInteracting: true), at: 95)
+        #expect(state.requestFeedback(.celebrate, at: 95) == false)
+        #expect(!state.answerTap(at: 95, using: &random))
+        state.setPlaybackAllowed(false, at: 100)
+        #expect(!state.answerTap(at: 100, using: &random))
+    }
+
+    @Test func contactRepliesRequireADeliberateGestureInTheSameVisit() {
+        var random = SeededRandom()
+        var state = activeBehavior()
+        _ = state.answerTap(at: 1, using: &random)
+        state.updateContext(.init(isVisible: true, isInteracting: true), at: 1.15)
+        state.updateContext(.init(isVisible: true), at: 1.25)
+        #expect(state.answerTap(at: 1.25, using: &random) == true)
+        #expect(state.presentation(at: 1.25).expression == MascotIdleExpression.knock.rawValue)
+        #expect(state.answerContact(.heart, at: 3) == true)
+        #expect(state.presentation(at: 3).expression == MascotIdleExpression.heart.rawValue)
+        _ = state.answerTap(at: 8, using: &random)
+        state.updateContext(.init(isVisible: false), at: 8.1)
+        state.updateContext(.init(isVisible: true), at: 8.2)
+        _ = state.answerTap(at: 8.3, using: &random)
+        #expect(state.presentation(at: 8.3).expression != MascotIdleExpression.knock.rawValue)
+        #expect(state.requestFeedback(.count, at: 9) == true)
+        #expect(state.answerContact(.heart, at: 9.2) == false)
+        #expect(state.answerContact(.plane, at: 20) == false)
+    }
+
+    @Test func switchingBetweenTwoNonTodayTabsDiscardsAnUnfinishedReaction() {
+        var state = activeBehavior()
+        #expect(state.requestFeedback(.celebrate, at: 1) == true)
+        state.recordUserActivity(at: 1.1, changedPage: true)
+        #expect(state.presentation(at: 1.1).feedback == nil)
+        #expect(state.requestFeedback(.acknowledge, at: 1.3) == false)
+        #expect(state.requestFeedback(.acknowledge, at: 5.1) == true)
+    }
+
+    @Test func timeOfDayBiasDoesNotStartALongGestureEarly() throws {
+        #expect(MascotIdleExpression.stretch.suits(hour: 7))
+        #expect(!MascotIdleExpression.stretch.suits(hour: 22))
+        #expect(MascotIdleExpression.headphones.suits(hour: 14))
+        #expect(MascotIdleExpression.nap.suits(hour: 23))
+        var random = SeededRandom()
+        for hour in 0..<24 {
+            var state = activeBehavior()
+            state.advanceIdleExpression(at: 0, localHour: hour, using: &random)
+            let start = try #require(state.nextDeadline(after: 0))
+            state.advanceIdleExpression(at: start, localHour: hour, using: &random)
+            let gesture = try #require(MascotIdleExpression(rawValue: state.presentation(at: start).expression))
+            #expect(gesture.minimumQuietTime == 0)
+        }
+    }
+
+    @Test func timeAloneDoesNotPutTheCharacterInAPersistentSleepMode() {
         let behavior = activeBehavior()
         for now: TimeInterval in [15, 90, 3600, 86_400] {
             let presentation = behavior.presentation(at: now)
@@ -349,35 +429,44 @@ struct MascotBehaviorTests {
         #expect(behavior.nextDeadline(after: 3) == nil)
     }
 
-    @Test func idleExpressionsUseOnlyTheApprovedSetWithoutConsecutiveRepeats() throws {
+    @Test func idleExpressionsRespectQuietTimeAndAvoidTheLastThreeGestures() throws {
         var behavior = activeBehavior()
         var random = SeededRandom()
-        let allowed = Set(MascotIdleExpression.allCases.map(\.rawValue))
-        #expect(allowed == [2, 21])
+        var seen = Set<MascotIdleExpression>()
         var now: TimeInterval = 0
-        var previousExpression: Int?
+        var previous: [MascotIdleExpression] = []
+        var longAllowed: TimeInterval = 42
         behavior.advanceIdleExpression(at: now, using: &random)
 
-        for _ in 0..<32 {
+        for _ in 0..<320 {
             let start = try #require(behavior.nextDeadline(after: now))
-            #expect(MascotBehaviorState.idleExpressionDelay.contains(start - now))
+            let delay: ClosedRange<TimeInterval> = (previous.last?.minimumQuietTime ?? 0) > 0
+                ? 11...18 : MascotBehaviorState.idleExpressionDelay
+            #expect(delay.contains(start - now))
             #expect(behavior.presentation(at: start - 0.001).expression == 0)
             behavior.advanceIdleExpression(at: start, using: &random)
             let expression = behavior.presentation(at: start).expression
-            #expect(allowed.contains(expression))
-            #expect(expression != previousExpression)
+            let action = try #require(MascotIdleExpression(rawValue: expression))
+            #expect(action.minimumQuietTime <= start)
+            #expect(!previous.contains(action))
+            if action.minimumQuietTime >= 42 {
+                #expect(start >= longAllowed)
+                longAllowed = start + 90
+            }
+            seen.insert(action)
             #expect(behavior.presentation(at: start).mode == 0)
 
             let end = try #require(behavior.nextDeadline(after: start))
-            #expect(MascotBehaviorState.idleExpressionDuration.contains(end - start))
+            #expect(abs(end - start - action.duration) < 0.000_001)
             #expect(behavior.presentation(at: end - 0.001).expression == expression)
             // Presentation must expire the override even before its owner advances the schedule.
             #expect(behavior.presentation(at: end).expression == 0)
             behavior.advanceIdleExpression(at: end, using: &random)
             #expect(behavior.presentation(at: end).expression == 0)
-            previousExpression = expression
+            previous = Array((previous + [action]).suffix(3))
             now = end
         }
+        #expect(seen == Set(MascotIdleExpression.allCases.filter { !$0.requiresTouch }))
     }
 
     @Test func lateDeadlineStartsOnlyOneExpressionAndNeverReplaysMissedCycles() throws {
@@ -391,7 +480,8 @@ struct MascotBehaviorTests {
         let expression = behavior.presentation(at: lateStart).expression
         #expect(MascotIdleExpression.allCases.map(\.rawValue).contains(expression))
         let end = try #require(behavior.nextDeadline(after: lateStart))
-        #expect(MascotBehaviorState.idleExpressionDuration.contains(end - lateStart))
+        let action = try #require(MascotIdleExpression(rawValue: expression))
+        #expect(abs(end - lateStart - action.duration) < 0.000_001)
         behavior.advanceIdleExpression(at: lateStart, using: &random)
         #expect(behavior.presentation(at: lateStart).expression == expression)
         #expect(behavior.nextDeadline(after: lateStart) == end)
@@ -400,7 +490,8 @@ struct MascotBehaviorTests {
         behavior.advanceIdleExpression(at: lateEnd, using: &random)
         #expect(behavior.presentation(at: lateEnd).expression == 0)
         let next = try #require(behavior.nextDeadline(after: lateEnd))
-        #expect(MascotBehaviorState.idleExpressionDelay.contains(next - lateEnd))
+        let delay: ClosedRange<TimeInterval> = action.minimumQuietTime > 0 ? 11...18 : MascotBehaviorState.idleExpressionDelay
+        #expect(delay.contains(next - lateEnd))
     }
 
     @Test(arguments: ["hidden", "disabled", "editing", "processing", "overdue", "scrolling", "activity"])
@@ -570,7 +661,7 @@ struct MascotBehaviorTests {
         var publicationCount = 0
         controller.onPresentationChange = { publicationCount += 1 }
 
-        controller.requestNoticeResult()
+        controller.requestFeedback(.noticeResult)
         #expect(controller.feedback?.kind == .noticeResult)
         #expect(controller.mode == 2)
         #expect(controller.staticPose == .concerned)
@@ -596,7 +687,7 @@ struct MascotBehaviorTests {
         #expect(controller.isTyping == false)
 
         controller.updateContext(isVisible: true)
-        controller.requestCelebration()
+        controller.requestFeedback(.celebrate)
         #expect(controller.feedback?.kind == .celebrate)
         controller.updateContext(isVisible: true, isProcessing: true)
         #expect(controller.mode == 3)

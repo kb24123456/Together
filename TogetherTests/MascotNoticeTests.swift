@@ -130,11 +130,11 @@ struct MascotNativeNoticeTests {
         defer { fixture.remove() }
         fixture.visual.showNotice(MascotNoticeRequest(id: UUID(), message: "已更新", announcement: "已更新"))
         let surface = fixture.visual.artwork.superview
-        fixture.visual.update(rive: nil, animatedArtwork: false, staticAsset: "MascotIdle",
-                              playbackAllowed: false, motionAllowed: false, visible: false)
+        fixture.visual.update(presentation: .init(), staticAsset: "MascotIdle",
+                              motionAllowed: false, visible: false)
         #expect(surface?.superview == nil)
-        fixture.visual.update(rive: nil, animatedArtwork: false, staticAsset: "MascotIdle",
-                              playbackAllowed: false, motionAllowed: false, visible: true)
+        fixture.visual.update(presentation: .init(), staticAsset: "MascotIdle",
+                              motionAllowed: false, visible: true)
         #expect(fixture.visual.artwork.superview === fixture.home)
     }
 
@@ -170,8 +170,8 @@ private struct NoticeFixture {
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         home.frame = CGRect(x: 328, y: 60, width: MascotArtworkView.canvasSide, height: MascotArtworkView.canvasSide)
         window.addSubview(home)
-        visual.update(rive: nil, animatedArtwork: false, staticAsset: "MascotIdle",
-                      playbackAllowed: false, motionAllowed: false, visible: true)
+        visual.update(presentation: .init(), staticAsset: "MascotIdle",
+                      motionAllowed: false, visible: true)
         visual.register(home)
     }
 

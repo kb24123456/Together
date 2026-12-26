@@ -1,11 +1,11 @@
 import SwiftUI
-import RiveRuntime
 #if DEBUG
 import OSLog
 #endif
 
 extension EnvironmentValues {
     @Entry var isMascotSurfaceUncovered = true
+    @Entry var allowsMascotMotion = false
 }
 
 struct BrandMascotView: View {
@@ -125,7 +125,7 @@ final class GalleryMascotContainer: UIView {
 
 /// Energy and accessibility policy belongs to the root, not to either toolbar's lifetime.
 struct MascotPlaybackEnvironment: ViewModifier {
-    let session: MascotPlaybackSession
+    let session: MascotPlaybackSession?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -142,6 +142,7 @@ struct MascotPlaybackEnvironment: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .environment(\.allowsMascotMotion, playbackAllowed)
             .onAppear {
                 updateEnergyState()
                 updatePlayback()
@@ -163,7 +164,7 @@ struct MascotPlaybackEnvironment: ViewModifier {
             "[Motion] mascot policy allowed=\(playbackAllowed) visible=\(surfaceVisible) active=\(scenePhase == .active) uncovered=\(isSurfaceUncovered) reduceMotion=\(reduceMotion) lowPower=\(isLowPower) thermal=\(thermalState.rawValue) liveThermal=\(ProcessInfo.processInfo.thermalState.rawValue)"
         )
         #endif
-        session.setEnvironment(
+        session?.setEnvironment(
             animationAllowed: playbackAllowed, isDark: colorScheme == .dark, surfaceVisible: surfaceVisible
         )
     }

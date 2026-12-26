@@ -26,7 +26,8 @@ struct TaskUpdateFeedback: Identifiable, Equatable, Sendable {
         self.followState = followState
     }
 
-    init?(before: Item, after: Item, isSnooze: Bool = false, calendar: Calendar = .current) {
+    init?(before: Item, after: Item, isSnooze: Bool = false,
+          calendar: Calendar = .current, including localFields: Set<String>? = nil) {
         guard before.id == after.id,
               before.repeatRule == nil, after.repeatRule == nil,
               before.status != .completed, after.status != .completed,
@@ -53,6 +54,7 @@ struct TaskUpdateFeedback: Identifiable, Equatable, Sendable {
         let previousSubtasks = TaskDraft(item: before).subtasks.sorted { $0.id.uuidString < $1.id.uuidString }
         let nextSubtasks = TaskDraft(item: after).subtasks.sorted { $0.id.uuidString < $1.id.uuidString }
         if previousSubtasks != nextSubtasks { fields.append("子任务") }
+        if let localFields { fields.removeAll { !localFields.contains($0) } }
         guard !fields.isEmpty else { return nil }
         self.init(
             taskID: after.id, title: after.title, dueAt: after.dueAt,

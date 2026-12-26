@@ -34,6 +34,11 @@ nonisolated enum TaskSwipeMotion {
 nonisolated struct TaskSwipePresentation: Equatable {
     nonisolated enum Activation: Equatable, Sendable {
         case follow(Bool), urgent(Bool)
+
+        var isFlag: Bool {
+            if case .urgent = self { return true }
+            return false
+        }
     }
 
     let id: UUID
@@ -55,6 +60,8 @@ nonisolated extension TaskSwipeMotion {
     static let flagInset = width - ballInset
     static let ballDiameter: CGFloat = 26
     static let flagCanvas: CGFloat = 30
+    static let titleFlagWidth: CGFloat = 17
+    static let badgeCenterCorrection = (ballDiameter - titleFlagWidth) / 2
     static let launchDelay = 0.12
     static let rowDuration = 0.36
     static let flightDuration = 0.40
@@ -86,8 +93,9 @@ nonisolated extension TaskSwipeMotion {
     }
 
     // Both views share the title's vertical alignment guide, independent of notes.
-    static func landingX(row: CGRect, marker: CGRect, rightToLeft: Bool) -> CGFloat {
-        let startX = rightToLeft ? row.minX + ballInset : row.maxX - ballInset
+    static func landingX(row: CGRect, marker: CGRect, rightToLeft: Bool, flag: Bool = false) -> CGFloat {
+        let inset = flag ? flagInset : ballInset
+        let startX = rightToLeft ? row.minX + inset : row.maxX - inset
         return marker.midX - startX
     }
 
@@ -118,18 +126,18 @@ nonisolated extension TaskSwipeMotion {
     ) -> Bool {
         // A follow tap reserves the destination before the optimistic write arrives.
         // Reopening an already followed row must not show two balls either.
-        action == .follow(true) || (followed && Reveal(travel: travel, flag: false, reduced: reduced).opacity > 0)
+        if action?.isFlag == true { return false }
+        return action == .follow(true) || (followed && Reveal(travel: travel, flag: false, reduced: reduced).opacity > 0)
     }
 
     nonisolated enum Feedback: Equatable, Sendable {
-        case idle, reduced, tap, awaitingTarget, flying, shrinking
+        case idle, reduced, awaitingTarget, flying, shrinking
 
-        init(action: TaskSwipePresentation.Activation?, followed: Bool, hasTarget: Bool, reduced: Bool) {
+        init(action: TaskSwipePresentation.Activation?, followed: Bool, urgent: Bool = false, hasTarget: Bool, reduced: Bool) {
             guard let action else { self = .idle; return }
             if reduced { self = .reduced }
-            else if action == .follow(false) { self = .shrinking }
-            else if action != .follow(true) { self = .tap }
-            else { self = followed && hasTarget ? .flying : .awaitingTarget }
+            else if action == .follow(false) || action == .urgent(false) { self = .shrinking }
+            else { self = (action.isFlag ? urgent : followed) && hasTarget ? .flying : .awaitingTarget }
         }
     }
 }

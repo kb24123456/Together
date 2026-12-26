@@ -1,28 +1,28 @@
 import Foundation
 import Observation
-import RiveRuntime
 import UIKit
 
 /// A single character survives its native navigation-bar presentation surfaces.
 @MainActor
 @Observable
 final class MascotPlaybackSession {
-    let controller = MascotController()
-    let runtime = MascotRuntime()
+    let controller = MascotController(stories: MascotStoryBook())
     private(set) var ownership = MascotPlaybackOwnership()
     private(set) var animationAllowed = false
     private(set) var isShowingUpdateNotice = false
 
     private var homeContext = MascotContext()
     @ObservationIgnored private var isDark = false
-    @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private let visual = MascotVisualTransfer()
     @ObservationIgnored private var isInteractivelyReturning = false
     @ObservationIgnored private var surfaceVisible = true
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var noticeID: UUID?
+    @ObservationIgnored private var contactOwner: UUID?
 
     init() {
+        controller.canPlayStory = { [weak self] in self?.runtime.canvas.isRendering == true }
+        controller.didPlayStory = { [weak self] episode in self?.runtime.didPlay(episode) == true }
         controller.onPresentationChange = { [weak self] in
             self?.synchronize()
         }
@@ -44,16 +44,51 @@ final class MascotPlaybackSession {
     }
 
     var isEditing: Bool { ownership.editorID != nil }
-    var usesAnimatedArtwork: Bool { animationAllowed && runtime.rive != nil }
+    var runtime: MascotRuntime { visual.artwork.runtime }
 
     func editor(id: UUID) -> MascotEditorHandle {
         MascotEditorHandle(session: self, id: id)
     }
 
-    func updateHomeContext(_ context: MascotContext) {
+    func updateHomeContext(_ context: MascotContext, observingToday: Bool = true) {
+        if observingToday && !context.hasOverdueTasks { runtime.observeNoOverdueTasks() }
         homeContext = context
+        if !context.isVisible || context.isInteracting { cancelContact() }
         if !context.isVisible { cancelUpdateNotice() }
         if !isEditing || ownership.isReturning { applyContext() }
+    }
+
+    func press(_ point: SIMD2<Float>, from id: UUID, began: Bool) {
+        if began {
+            guard animationAllowed, surfaceVisible, homeContext.isVisible,
+                  !isEditing, !homeContext.isInteracting, !isShowingUpdateNotice else { return }
+            contactOwner = id
+            applyContext()
+        }
+        guard contactOwner == id else { return }
+        runtime.press(point, began: began)
+    }
+
+    func release(from id: UUID, cancelled: Bool) {
+        guard contactOwner == id else { return }
+        let isTap = !cancelled && runtime.isTap
+        let isHug = !cancelled && runtime.isHug
+        contactOwner = nil
+        applyContext()
+        let alternate = (isTap && controller.answerTap()) || (isHug && controller.answerContact(.heart))
+        runtime.release(cancelled: cancelled || alternate)
+    }
+
+    private func cancelContact() {
+        guard contactOwner != nil else { return }
+        contactOwner = nil
+        runtime.release(cancelled: true)
+    }
+
+    func followPage(_ direction: SIMD2<Float>, duration: Float) {
+        guard contactOwner == nil, animationAllowed, homeContext.isVisible, !isEditing,
+              !isShowingUpdateNotice else { return }
+        runtime.look(direction, duration: duration)
     }
 
     @discardableResult
@@ -62,6 +97,7 @@ final class MascotPlaybackSession {
         let startsNewSession = ownership.editorID == nil
         guard ownership.beginEditing(id: id) else { return false }
         guard startsNewSession else { return true }
+        cancelContact()
         visual.prepare(from: .home, to: .editor(id))
         applyContext()
         return true
@@ -70,7 +106,7 @@ final class MascotPlaybackSession {
     func beginReturn(id: UUID) {
         guard ownership.beginReturn(id: id) else { return }
         visual.prepare(from: .editor(id), to: .home)
-        // The same artwork continues WritingExit while travelling back to Home.
+        // The same artwork puts the pencil away while travelling home.
         applyContext()
     }
 
@@ -85,25 +121,25 @@ final class MascotPlaybackSession {
         self.isDark = isDark
         self.surfaceVisible = surfaceVisible
         if !surfaceVisible { cancelUpdateNotice() }
+        if !animationAllowed || !surfaceVisible, contactOwner != nil {
+            cancelContact()
+            applyContext()
+        }
         if self.animationAllowed != animationAllowed {
             self.animationAllowed = animationAllowed
             controller.setPlaybackAllowed(animationAllowed)
-            if !animationAllowed {
-                loadTask?.cancel()
-                loadTask = nil
-                runtime.suspend()
-            }
+            if animationAllowed { applyContext() }
         }
         synchronize()
     }
 
     func recordTextInput(from surface: MascotSurface) {
-        guard ownership.acceptsInput(from: surface) else { return }
+        guard !isInteractivelyReturning, ownership.acceptsInput(from: surface) else { return }
         controller.recordTextInput()
     }
 
     func stopTyping(from surface: MascotSurface) {
-        guard ownership.acceptsInput(from: surface) else { return }
+        guard !isInteractivelyReturning, ownership.acceptsInput(from: surface) else { return }
         controller.stopTyping()
     }
 
@@ -197,8 +233,9 @@ final class MascotPlaybackSession {
 
     func editorDidAppear(id: UUID) {
         guard ownership.editorID == id, !ownership.isReturning else { return }
-        isInteractivelyReturning = false
         visual.arrive(at: .editor(id))
+        if isInteractivelyReturning { runtime.recoverPencil() }
+        isInteractivelyReturning = false
         applyContext()
     }
 
@@ -222,7 +259,8 @@ final class MascotPlaybackSession {
                 isVisible: homeContext.isVisible,
                 isProcessing: homeContext.isProcessing,
                 hasOverdueTasks: homeContext.hasOverdueTasks,
-                isInteracting: homeContext.isInteracting
+                isInteracting: homeContext.isInteracting || contactOwner != nil,
+                allowsStories: homeContext.allowsStories
             )
         }
         synchronize()
@@ -234,32 +272,14 @@ final class MascotPlaybackSession {
     }
 
     private func synchronize() {
-        runtime.synchronize(controller: controller, isDark: isDark)
-        runtime.consumeFeedback(controller.feedback, canPlay: animationAllowed && controller.isPlaying)
-        updateArtwork()
-
-        guard animationAllowed, controller.isPlaying, runtime.rive == nil, loadTask == nil else { return }
-        loadTask = Task { [weak self] in
-            guard let self else { return }
-            await runtime.load(controller: controller, isDark: isDark)
-            guard !Task.isCancelled else { return }
-            loadTask = nil
-            updateArtwork()
-        }
-    }
-
-    private func updateArtwork() {
         visual.update(
-            rive: runtime.rive,
-            animatedArtwork: usesAnimatedArtwork,
+            presentation: controller.presentation,
             staticAsset: staticAssetName(for: ownership.surface),
-            playbackAllowed: animationAllowed && controller.isPlaying,
             motionAllowed: animationAllowed,
             visible: surfaceVisible && (isEditing || homeContext.isVisible),
             isDark: isDark
         )
     }
-
 }
 
 /// A stale input/focus callback can only affect the editor that owns this handle.

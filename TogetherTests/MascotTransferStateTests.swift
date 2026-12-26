@@ -172,12 +172,12 @@ struct MascotNativeTransferTests {
         launch.frame = MascotTransferGeometry.canvas(centeredAt: CGPoint(x: 195, y: 402), diameter: 80)
         fixture.window.addSubview(launch)
         visual.register(launch)
-        visual.update(rive: nil, animatedArtwork: false, staticAsset: "MascotIdle",
-                      playbackAllowed: false, motionAllowed: animated, visible: true)
+        visual.update(presentation: .init(), staticAsset: "MascotIdle",
+                      motionAllowed: animated, visible: true)
         visual.anchorChanged(fixture.home)
         #expect(artwork.superview === launch)
         #expect(artwork.subviews.filter { $0 is MascotLaunchFace }.count == 1)
-        #expect(artwork.imageView.isHidden && artwork.riveView.isHidden)
+        #expect(artwork.runtime.canvas.isHidden && artwork.runtime.canvas.metalView == nil)
         expectSameFrame(artwork.convert(artwork.bounds, to: fixture.window), launch.frame)
         visual.departLaunch()
         if animated && UIView.areAnimationsEnabled {
@@ -186,10 +186,10 @@ struct MascotNativeTransferTests {
         }
         visual.unregister(launch)
         launch.removeFromSuperview()
-        visual.update(rive: nil, animatedArtwork: false, staticAsset: "MascotIdle",
-                      playbackAllowed: false, motionAllowed: false, visible: true)
+        visual.update(presentation: .init(), staticAsset: "MascotIdle",
+                      motionAllowed: false, visible: true)
         #expect(visual.artwork === artwork && artwork.superview === fixture.home)
-        #expect(!artwork.imageView.isHidden && artwork.riveView.isHidden)
+        #expect(!artwork.runtime.canvas.isHidden && artwork.runtime.canvas.metalView == nil)
         #expect(artworkCount(in: fixture.window) == 1)
         expectSameFrame(artwork.convert(artwork.bounds, to: fixture.window), fixture.home.frame)
     }
@@ -208,8 +208,8 @@ struct MascotNativeTransferTests {
 
         visual.unregister(fixture.home)
         fixture.home.removeFromSuperview()
-        visual.update(rive: nil, animatedArtwork: false, staticAsset: "MascotIdle",
-                      playbackAllowed: false, motionAllowed: false, visible: true)
+        visual.update(presentation: .init(), staticAsset: "MascotIdle",
+                      motionAllowed: false, visible: true)
         #expect(artwork.superview === host && !artwork.isHidden)
 
         // The incoming toolbar may still have a transient zoom transform.
@@ -266,8 +266,8 @@ struct MascotNativeTransferTests {
         defer { fixture.removeFromWindow() }
         let visual = fixture.visual
         visual.update(
-            rive: nil, animatedArtwork: false, staticAsset: "MascotIdle",
-            playbackAllowed: false, motionAllowed: true, visible: true
+            presentation: .init(), staticAsset: "MascotIdle",
+            motionAllowed: true, visible: true
         )
         visual.prepare(from: .home, to: fixture.editor.surface)
         let sourceFrame = visual.artwork.frame
@@ -281,8 +281,8 @@ struct MascotNativeTransferTests {
         // A committed return supersedes the queued entrance before the next main turn.
         visual.prepare(from: fixture.editor.surface, to: .home)
         visual.update(
-            rive: nil, animatedArtwork: false, staticAsset: "MascotIdle",
-            playbackAllowed: false, motionAllowed: false, visible: true
+            presentation: .init(), staticAsset: "MascotIdle",
+            motionAllowed: false, visible: true
         )
         visual.arrive(at: .home)
         #expect(visual.artwork.superview === fixture.home)
@@ -361,8 +361,8 @@ struct MascotNativeTransferTests {
         editor.frame = CGRect(x: 120, y: 70, width: 42, height: 42)
         window.addSubview(editor)
         visual.update(
-            rive: nil, animatedArtwork: false, staticAsset: "MascotHolding",
-            playbackAllowed: false, motionAllowed: false, visible: true
+            presentation: .init(), staticAsset: "MascotHolding",
+            motionAllowed: false, visible: true
         )
         visual.register(editor)
         #expect(artwork.superview == nil)
@@ -442,7 +442,7 @@ struct MascotSessionArrivalTests {
         #expect(session.ownership.isEntering == false)
         #expect(session.controller.mode == 1)
         #expect(session.controller.isTyping == false)
-        #expect(session.runtime.rive == nil)
+        #expect(session.runtime.canvas.metalView == nil)
     }
 
     @Test func appearanceCallbacksWaitForTheActualEditorAnchor() {
@@ -468,7 +468,7 @@ struct MascotSessionArrivalTests {
         #expect(session.ownership.editorID == fixture.editorID)
         #expect(session.ownership.hasArrivedAtEditor)
         #expect(session.controller.mode == 1)
-        #expect(session.runtime.rive == nil)
+        #expect(session.runtime.canvas.metalView == nil)
     }
 
     @Test func returningBeforeDockingRejectsLateArrivalAndWriting() {
@@ -497,7 +497,7 @@ struct MascotSessionArrivalTests {
         #expect(fixture.editor.subviews.contains { $0 is MascotArtworkView } == false)
         #expect(session.controller.mode == 2)
         #expect(session.controller.isTyping == false)
-        #expect(session.runtime.rive == nil)
+        #expect(session.runtime.canvas.metalView == nil)
     }
 }
 
@@ -552,8 +552,8 @@ private struct TransferWindowFixture {
         window.addSubview(home)
         window.addSubview(editor)
         visual.update(
-            rive: nil, animatedArtwork: false, staticAsset: "MascotIdle",
-            playbackAllowed: false, motionAllowed: false, visible: true
+            presentation: .init(), staticAsset: "MascotIdle",
+            motionAllowed: false, visible: true
         )
         visual.register(home)
         visual.register(editor)

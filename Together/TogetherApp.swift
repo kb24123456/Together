@@ -105,6 +105,8 @@ struct TogetherApp: App {
                     ScreenshotCaptureView(capture: capture, saveScreenshot: appContext.saveCapturedScreenshot) {
                         appBootstrapper.dismissScreenshotCapture(id: capture.id)
                     }
+                    .modifier(MascotPlaybackEnvironment(session: nil))
+                    .environment(\.isMascotSurfaceUncovered, !appContext.sessionStore.isAppLocked)
                     .presentationBackground(.clear)
                     .preferredColorScheme(appContext.appearanceManager.resolvedColorScheme)
                     .overlay {

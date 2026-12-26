@@ -30,8 +30,15 @@ struct HomeView: View {
     let taskDetailTransition: Namespace.ID
     let onOpenTaskDetail: (TaskDetailRoute) -> Void
     let onCompletedRecordsTapped: (HomeCompletionScope) -> Void
+    var onOverdueResolved: (() -> Void)? = nil
     var onInteractionChanged: ((Bool) -> Void)? = nil
-    @State private var expandedTimelineID: UUID?
+    var onReadTask: (() -> Void)? = nil
+    var onDateHeaderChanged: (() -> Void)? = nil
+    @State private var disclosure: TodoTimelineHold.Token?
+    private var expandedTimelineID: UUID? { disclosure?.taskID }
+    @State private var compactScrollRange: CGFloat = 0
+    @State private var collapseReturn: TodoDisclosureScrollBehavior.Return?
+    @State private var closing: (token: TodoTimelineHold.Token, height: CGFloat)?
     @State private var highlightedTaskID: UUID?
     @State private var isTimelineReorderingActive = false
     @State private var hasHandledInitialSelectedDateTask = false
@@ -39,7 +46,7 @@ struct HomeView: View {
     @State private var timelinePosition = ScrollPosition(idType: String.self, edge: .top)
     @State private var timelineDateBarSelection = HomeTimelineDateBarSelection()
     @State private var timelineDateBarBoundaryMaxY: CGFloat = 0
-    @State private var timelineViewportHeight: CGFloat = 0
+    @State private var timelineViewportSize: CGSize = .zero
     @State private var timelineViewportBottom: CGFloat?
     @State private var modeTaskRowsPresented = false
     @State private var deletingTaskIDs: Set<UUID> = []
@@ -83,6 +90,7 @@ struct HomeView: View {
         .task(priority: .utility) {
             if !reduceMotion {
                 await TaskCompletionMark.prepareShader()
+                await SubtaskFeedback.prepareShaders()
                 await HomeCompletionLiftOverlay.prepareShader()
                 await TaskSwipeJelly.prepareShader()
             }
@@ -106,7 +114,10 @@ struct HomeView: View {
             isPresented: Binding(
                 get: { viewModel.isOverdueSheetPresented },
                 set: { if !$0 { viewModel.dismissOverdueSheet() } }
-            )
+            ),
+            onDismiss: {
+                if viewModel.consumeOverdueRelief() { onOverdueResolved?() }
+            }
         ) {
             HomeOverdueSummarySheet(viewModel: viewModel)
                 .modifier(ScreenshotBackgroundBlur())
@@ -141,17 +152,17 @@ struct HomeView: View {
             onInteractionChanged?(false)
         }
         .onChange(of: currentSurface) { _, _ in
-            expandedTimelineID = nil
+            discardDisclosure()
             modeTaskRowsPresented = true
             isCompletionMenuPresented = false
         }
         .onChange(of: viewModel.selectedDateKey) { _, _ in
-            expandedTimelineID = nil
+            discardDisclosure()
             viewModel.cancelBatchSelection()
         }
         .onChange(of: viewModel.isBatchSelecting) { _, selecting in
             if selecting {
-                expandedTimelineID = nil
+                discardDisclosure()
                 isCompletionMenuPresented = false
             }
         }
@@ -298,19 +309,6 @@ struct HomeView: View {
 
         var isEmpty: Bool { sections.isEmpty && overdueCount == 0 }
 
-        // Only ordering fields can move an expanded task. Checking off a
-        // subtask in a long list must not scroll the reader back to its title.
-        struct ExpandedLocation: Equatable {
-            let presentationID: String
-            let isUrgent: Bool
-            let time: String
-        }
-
-        func expandedLocation(for id: UUID?) -> ExpandedLocation? {
-            guard let id, let row = sections.lazy.flatMap(\.entries).first(where: { $0.id == id }) else { return nil }
-            return ExpandedLocation(presentationID: row.presentationID, isUrgent: row.isUrgent, time: row.timeText)
-        }
-
         func dateBarSection(for id: String?) -> HomeTimelineSection? {
             guard let id else { return sections.first }
             return sections.first { $0.id == id } ?? sections.first
@@ -366,7 +364,7 @@ struct HomeView: View {
                 .transition(timelineTransition)
             } else {
                 ScrollViewReader { scrollProxy in
-                    timelineList(timeline, scrollProxy: scrollProxy)
+                    timelineList(timeline)
                         .id("timeline-\(viewModel.selectedDateKey)")
                         .transition(timelineTransition)
                         .onReceive(NotificationCenter.default.publisher(for: .openTaskFromNudge)) { notif in
@@ -398,7 +396,7 @@ struct HomeView: View {
         }
         .onChange(of: timeline.wave.activeTaskIDs) { _, ids in
             if let expandedTimelineID, !ids.contains(expandedTimelineID) {
-                self.expandedTimelineID = nil
+                discardDisclosure()
             }
         }
         .animation(.spring(response: 0.28, dampingFraction: 0.88), value: viewModel.selectedDateKey)
@@ -556,7 +554,7 @@ struct HomeView: View {
         onInteractionChanged?(isRootSurfaceVisible && phase != .idle)
     }
 
-    private func timelineList(_ timeline: TimelineContent, scrollProxy: ScrollViewProxy) -> some View {
+    private func timelineList(_ timeline: TimelineContent) -> some View {
         VStack(spacing: 0) {
             if #unavailable(iOS 26.0), timeline.overdueCount > 0 {
                 overdueSummaryButton(count: timeline.overdueCount)
@@ -567,7 +565,6 @@ struct HomeView: View {
                 if #available(iOS 26.0, *) {
                     timelineScrollView(
                         timeline,
-                        scrollProxy: scrollProxy,
                         usesDateBar: true
                     )
                         .safeAreaBar(edge: .top, alignment: .leading, spacing: 0) {
@@ -586,7 +583,6 @@ struct HomeView: View {
                 } else {
                     timelineScrollView(
                         timeline,
-                        scrollProxy: scrollProxy,
                         usesDateBar: false
                     )
                         .applySoftScrollEdgeTransition()
@@ -630,53 +626,61 @@ struct HomeView: View {
 
     private func timelineScrollView(
         _ timeline: TimelineContent,
-        scrollProxy: ScrollViewProxy,
         usesDateBar: Bool
     ) -> some View {
         let waveSequence = timeline.wave
-        let disclosure = TodoDisclosureScrollBehavior(
+        let behavior = TodoDisclosureScrollBehavior(
             dateBarBottom: timelineDateBarBoundaryMaxY, bottomBarTop: bottomBarTop
         )
-        return ScrollView {
-            LazyVStack(
-                alignment: .leading,
-                spacing: 0,
-                pinnedViews: usesDateBar ? [] : [.sectionHeaders]
-            ) {
-                ForEach(timeline.sections) { section in
-                    Section {
-                        timelineRows(
-                            section.entries,
-                            waveSequence: waveSequence,
-                            rowTransition: activeRowTransition
-                        )
-                    } header: {
-                        timelineSectionHeader(section, timeline: timeline, usesDateBar: usesDateBar)
-                    }
+        @ViewBuilder func rows() -> some View {
+            ForEach(timeline.sections) { section in
+                Section {
+                    timelineRows(section.entries, waveSequence: waveSequence, rowTransition: activeRowTransition)
+                } header: {
+                    timelineSectionHeader(section, timeline: timeline, usesDateBar: usesDateBar)
                 }
-
-                Color.clear.frame(height: disclosure.trailingSpace(viewport: timelineViewportHeight))
             }
-            .scrollTargetLayout()
-            // Keep a scrollable range before the first disclosure. Otherwise a
-            // short list can discard the request while its content is growing.
-            .frame(minHeight: timelineViewportHeight + TodoDisclosureScrollBehavior.scrollReserve,
+            Color.clear.frame(height: behavior.trailingSpace(viewport: timelineViewportSize.height))
+        }
+
+        return ScrollView {
+            Group {
+                // A single tall disclosure can dominate the lazy height estimate
+                // for an entire short list. Lay out up to one screen of rows exactly.
+                if usesDateBar && waveSequence.activeTaskIDs.count <= 16 {
+                    VStack(alignment: .leading, spacing: 0) { rows() }
+                        .scrollTargetLayout()
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: usesDateBar ? [] : [.sectionHeaders]) {
+                        rows()
+                    }
+                    .scrollTargetLayout()
+                }
+            }
+            // Keep the scroll extent alive while the viewport returns. Otherwise
+            // the lazy stack can clamp the offset in one frame during collapse.
+            .frame(minHeight: max(closing?.height ?? 0,
+                                  timelineViewportSize.height + TodoDisclosureScrollBehavior.scrollReserve),
                    alignment: .top)
         }
         .modifier(TaskSwipeContainer())
-        .scrollTargetBehavior(disclosure)
-        .onScrollGeometryChange(for: CGFloat.self) { geometry in
-            geometry.containerSize.height
-        } action: { _, height in
-            timelineViewportHeight = height
+        .scrollTargetBehavior(behavior)
+        .onScrollGeometryChange(for: CGSize.self) { geometry in
+            geometry.containerSize
+        } action: { _, size in
+            timelineViewportSize = size
         }
         .scrollPosition($timelinePosition)
-        .onChange(of: timeline.expandedLocation(for: expandedTimelineID)) { previous, source in
-            // Only a subsequent change of sort order needs a new scroll request.
-            guard previous != nil, let source, isRootSurfaceVisible, currentSurface == .today else { return }
-            withAnimation(disclosureAnimation(opening: true)) {
-                scrollProxy.scrollTo(source.presentationID, anchor: .bottom)
-            }
+        .onScrollGeometryChange(for: CGFloat?.self) { geometry in
+            disclosure == nil && closing == nil ? TodoDisclosureScrollBehavior.compactRange(geometry) : nil
+        } action: { _, range in
+            if let range { compactScrollRange = range }
+        }
+        .onScrollGeometryChange(for: TodoDisclosureScrollBehavior.Return?.self) { geometry in
+            guard disclosure != nil else { return nil }
+            return TodoDisclosureScrollBehavior.collapseReturn(geometry, compactRange: compactScrollRange)
+        } action: { _, target in
+            collapseReturn = target
         }
         .onChange(of: appContext.router.scrollToTopRevision) { _, _ in
             guard currentSurface == .today else { return }
@@ -687,7 +691,7 @@ struct HomeView: View {
         .defaultScrollAnchor(.top, for: .alignment)
         .scrollIndicators(.hidden)
         .safeAreaPadding(.top, 0)
-        .safeAreaPadding(.bottom, disclosure.bottomPadding(viewportBottom: timelineViewportBottom))
+        .safeAreaPadding(.bottom, behavior.bottomPadding(viewportBottom: timelineViewportBottom))
         .onGeometryChange(for: CGFloat.self) { proxy in
             // Measure the fixed scroll frame outside our own padding, not a moving row.
             proxy.frame(in: .global).maxY
@@ -719,6 +723,9 @@ struct HomeView: View {
                         sectionIDs: timeline.sectionIDs
                     )
                     guard selection != timelineDateBarSelection else { return }
+                    if selection.activeSectionID != timelineDateBarSelection.activeSectionID {
+                        onDateHeaderChanged?()
+                    }
                     timelineDateBarSelection = selection
                 }
         } else {
@@ -855,15 +862,42 @@ struct HomeView: View {
         .accessibilityHint("退出任务排序模式")
     }
 
+    private func discardDisclosure() {
+        if let disclosure { viewModel.discardTimelineInteraction(disclosure) }
+        disclosure = nil
+        closing = nil
+    }
+
     private func toggleInlineTask(_ entry: HomeTimelineEntry) {
         HomeInteractionFeedback.soft()
-        withAnimation(disclosureAnimation(opening: expandedTimelineID == nil)) {
-            if expandedTimelineID != nil {
-                expandedTimelineID = nil
-            } else {
-                expandedTimelineID = entry.id
-                // The behavior resolves this explicit request against the measured
-                // clear area in the same transaction as the change in row height.
+        if let disclosure {
+            // Retire the opening ID anchor. Only move if the old viewport
+            // would extend beyond the compact list, in the same transaction.
+            var transaction = Transaction(animation: disclosureAnimation(opening: false))
+            transaction.scrollContentOffsetAdjustmentBehavior = .disabled
+            transaction.addAnimationCompletion(criteria: .removed) {
+                if closing?.token == disclosure { closing = nil }
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) {
+                    viewModel.finishTimelineInteraction(disclosure)
+                }
+            }
+            withTransaction(transaction) {
+                self.disclosure = nil
+                timelinePosition = ScrollPosition(idType: String.self)
+                if let collapseReturn {
+                    closing = (disclosure, collapseReturn.minimumHeight)
+                    if collapseReturn.targetY == 0 {
+                        timelinePosition.scrollTo(edge: .top)
+                    } else {
+                        timelinePosition.scrollTo(y: collapseReturn.targetY)
+                    }
+                }
+            }
+        } else {
+            onReadTask?()
+            withAnimation(disclosureAnimation(opening: true)) {
+                closing = nil
+                disclosure = viewModel.holdTimelinePosition(for: entry.id)
                 timelinePosition.scrollTo(id: entry.presentationID, anchor: .bottom)
             }
         }
@@ -886,6 +920,15 @@ struct HomeView: View {
                     viewModel.submitQuickChange(change, for: entry.id)
                 }
             }
+            .modifier(SubtaskFeedback(
+                subtasks: draft?.subtasks ?? [],
+                availableSize: CGSize(
+                    width: timelineViewportSize.width - (item?.isFollowed == true ? 34 : 0)
+                        - (draft?.isUrgent == true ? (item?.isFollowed == true ? 35 : 23) : 0),
+                    height: timelineViewportSize.height
+                ),
+                isVisible: isRootSurfaceVisible && currentSurface == .today && !isScreenshotPeekPresented
+            ))
             .disabled(viewModel.isUpdatingTaskFollow(entry.id))
             .modifier(
                 TaskRowSwipeActions(
@@ -900,7 +943,7 @@ struct HomeView: View {
                         Task { await viewModel.snoozeItem(entry.itemID) }
                     },
                     onDelete: { requestTaskDeletion(entry.itemID) },
-                    attributes: swipeAttributes(for: item)
+                    attributes: swipeAttributes(for: item, urgent: entry.isUrgent)
                 )
             )
             .contextMenu {
@@ -956,9 +999,7 @@ struct HomeView: View {
             }
             .padding(.horizontal, TodoInlineLayout.edgeInset)
             .padding(.vertical, expanded ? TodoInlineLayout.verticalInset : 0)
-            .background {
-                TodoInlineSurface().opacity(expanded ? 1 : 0)
-            }
+            .modifier(TodoInlineSurface(expanded: expanded, taskID: entry.itemID, transition: taskDetailTransition))
             .padding(.horizontal, timelineRowHorizontalInset - TodoInlineLayout.edgeInset)
             .padding(.top, expanded && index > 0 ? 10 : timelineRowVerticalInset)
             .padding(.bottom, expanded && index + 1 < entries.count ? 12 : timelineRowVerticalInset)
@@ -1005,14 +1046,17 @@ struct HomeView: View {
         }
     }
 
-    private func swipeAttributes(for item: Item?) -> TaskRowSwipeActions.Attributes? {
+    private func swipeAttributes(for item: Item?, urgent: Bool) -> TaskRowSwipeActions.Attributes? {
         guard let item, item.repeatRule == nil, !item.isArchived, !item.isDraft,
               item.status != .completed, item.completedAt == nil else { return nil }
         let id = item.id
-        let urgent = item.isUrgent
         let followed = item.isFollowed
         return .init(
             urgent: urgent, followed: followed,
+            holdUrgentPosition: { [viewModel] in
+                guard let token = viewModel.holdTimelinePosition(for: id) else { return nil }
+                return { viewModel.finishTimelineInteraction(token) }
+            },
             toggleUrgent: {
                 HomeInteractionFeedback.selection()
                 viewModel.submitQuickChange(.urgent(!urgent), for: id)
@@ -1041,12 +1085,24 @@ struct HomeView: View {
             isBatchSelecting: viewModel.isBatchSelecting,
             isBatchSelectable: viewModel.canBatchSelect(entry.itemID),
             isBatchSelected: viewModel.batchSelectedItemIDs.contains(entry.itemID),
-            taskDetailTransition: taskDetailTransition,
             onEditTask: draft == nil ? nil : {
                 Task { @MainActor in
                     await viewModel.waitForQuickChanges(for: entry.id)
                     guard expandedTimelineID == entry.id, isRootSurfaceVisible else { return }
                     onOpenTaskDetail(.todo(entry.id))
+                }
+            },
+            onClearUrgency: {
+                HomeInteractionFeedback.selection()
+                guard let token = viewModel.clearTitleUrgency(entry.itemID) else { return }
+                // A collapsed row can reorder as soon as the flag is gone.
+                // Reopening it replaces this token and keeps its place.
+                let duration = reduceMotion ? 0.12 : TaskSwipeMotion.departureDuration
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(duration))
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) {
+                        viewModel.finishTimelineInteraction(token)
+                    }
                 }
             },
             onUnfollow: {
@@ -1562,7 +1618,7 @@ private struct HomeTimelineRowShell<Symbol: View, Content: View>: View {
     }
 }
 
-private struct TitleFollowCenter: PreferenceKey {
+private struct TitleBadgeCenter: PreferenceKey {
     static var defaultValue: Anchor<CGPoint>? { nil }
 
     static func reduce(value: inout Anchor<CGPoint>?, nextValue: () -> Anchor<CGPoint>?) {
@@ -1571,6 +1627,8 @@ private struct TitleFollowCenter: PreferenceKey {
 }
 
 struct HomeTimelineRow: View {
+    @Environment(\.subtaskPresentation) private var subtaskProgress
+    @Environment(\.swipeFlagTarget) private var swipeFlagTarget
     @Environment(\.swipeFollowTarget) private var swipeFollowTarget
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1591,8 +1649,8 @@ struct HomeTimelineRow: View {
     let isBatchSelecting: Bool
     let isBatchSelectable: Bool
     let isBatchSelected: Bool
-    let taskDetailTransition: Namespace.ID?
     let onEditTask: (() -> Void)?
+    let onClearUrgency: (() -> Void)?
     let onUnfollow: (() -> Void)?
     let inputCommitRequestRevision: UInt
     let onToggleCompletion: () -> Void
@@ -1611,6 +1669,7 @@ struct HomeTimelineRow: View {
     @State private var isCommittingTitle = false
     @State private var isCommittingNotes = false
     @State private var didRequestInitialTitleFocus = false
+    @State private var keepsFlagSlot = false
     @State private var keepsFollowSlot = false
 
     init(
@@ -1629,8 +1688,8 @@ struct HomeTimelineRow: View {
         isBatchSelecting: Bool = false,
         isBatchSelectable: Bool = false,
         isBatchSelected: Bool = false,
-        taskDetailTransition: Namespace.ID? = nil,
         onEditTask: (() -> Void)? = nil,
+        onClearUrgency: (() -> Void)? = nil,
         onUnfollow: (() -> Void)? = nil,
         inputCommitRequestRevision: UInt = 0,
         onToggleCompletion: @escaping () -> Void,
@@ -1656,8 +1715,8 @@ struct HomeTimelineRow: View {
         self.isBatchSelecting = isBatchSelecting
         self.isBatchSelectable = isBatchSelectable
         self.isBatchSelected = isBatchSelected
-        self.taskDetailTransition = taskDetailTransition
         self.onEditTask = onEditTask
+        self.onClearUrgency = onClearUrgency
         self.onUnfollow = onUnfollow
         self.inputCommitRequestRevision = inputCommitRequestRevision
         self.onToggleCompletion = onToggleCompletion
@@ -1669,6 +1728,7 @@ struct HomeTimelineRow: View {
         self.onInlineFocus = onInlineFocus
         _titleDraft = State(initialValue: expandedTitle)
         _notesDraft = State(initialValue: expandedNotes ?? "")
+        _keepsFlagSlot = State(initialValue: isUrgent)
         _keepsFollowSlot = State(initialValue: isFollowed)
         _isEditingTitle = State(
             initialValue: requestsInitialTitleFocus && isDetailPresented
@@ -1710,6 +1770,10 @@ struct HomeTimelineRow: View {
                        spacing: AppTheme.hierarchy.spacing.related) {
                     titleContent
                     if let onEditTask {
+                        if let subtaskProgress, !subtaskProgress.belowTitle {
+                            SubtaskProgressView(progress: subtaskProgress)
+                                .alignmentGuide(.taskTitleCenter) { $0[VerticalAlignment.center] }
+                        }
                         Button(action: onEditTask) {
                             TaskAttributeLabel(
                                 title: "编辑", isConfigured: true, actionIcon: .edit,
@@ -1838,28 +1902,43 @@ struct HomeTimelineRow: View {
                     )
                 }
             }
-            // Keep this target above the title's disclosure button, without
-            // widening the 26pt slot or changing where a wrapped title breaks.
-            .overlayPreferenceValue(TitleFollowCenter.self) { center in
-                if let center, let onUnfollow, !isBatchSelecting {
+            // One hit strip above the disclosure button. When both badges
+            // are present their 44pt targets meet between the two glyphs.
+            .overlayPreferenceValue(TitleBadgeCenter.self) { center in
+                if let center, !isBatchSelecting, swipeFlagTarget == nil, swipeFollowTarget == nil {
                     GeometryReader { proxy in
-                        // Anchor coordinates are physical. Position uses the leading edge.
                         let point = proxy[center]
                         let x = layoutDirection == .rightToLeft ? proxy.size.width - point.x : point.x
-                        Button {
-                            if isFollowed { onUnfollow() }
-                        } label: {
-                            Color.clear.frame(width: 44, height: 44)
+                        HStack(spacing: 0) {
+                            if showsFlag, let onClearUrgency {
+                                badgeButton("取消紧急", id: "together.todo.titleClearUrgency",
+                                            active: isUrgent, action: onClearUrgency)
+                            }
+                            if showsBall, let onUnfollow {
+                                badgeButton("取消关注", id: "together.todo.titleUnfollow",
+                                            active: isFollowed, action: onUnfollow)
+                            }
                         }
-                        .buttonStyle(TaskRowTapStyle())
-                        .accessibilityLabel("取消关注")
-                        .accessibilityHint("不改变任务的展开或收起状态")
-                        .accessibilityIdentifier("together.todo.titleUnfollow")
-                        .accessibilityHidden(!isFollowed)
-                        .position(x: x, y: point.y)
+                        .fixedSize()
+                        // Center the seam in the gap, not over the larger ball.
+                        .position(x: x - (showsFlag && showsBall ? TaskSwipeMotion.badgeCenterCorrection : 0),
+                                  y: point.y)
                     }
                 }
             }
+    }
+
+    private func badgeButton(_ label: String, id: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            if active { action() }
+        } label: {
+            Color.clear.frame(width: TaskSwipeMotion.hit, height: TaskSwipeMotion.hit)
+        }
+        .buttonStyle(TaskRowTapStyle())
+        .accessibilityLabel(label)
+        .accessibilityHint("不改变任务的展开或收起状态")
+        .accessibilityIdentifier(id)
+        .accessibilityHidden(!active)
     }
 
     private var titleStack: some View {
@@ -1908,12 +1987,6 @@ struct HomeTimelineRow: View {
         }
         .frame(maxWidth: isDetailPresented ? .infinity : nil, alignment: .leading)
         .opacity(backgroundTextOpacity)
-        // The edit capsule and external links open the full editor from this label.
-        .taskDetailMatchedTransitionSource(
-            .todo(entry.itemID),
-            in: taskDetailTransition,
-            isEnabled: isDetailPresented == false
-        )
     }
 
     private var compactContent: some View {
@@ -1948,6 +2021,9 @@ struct HomeTimelineRow: View {
         return labels.joined(separator: "，")
     }
 
+    private var showsFlag: Bool { isUrgent || keepsFlagSlot || swipeFlagTarget != nil }
+    private var showsBall: Bool { isFollowed || keepsFollowSlot || swipeFollowTarget != nil }
+
     @ViewBuilder
     private func sourceTitleVisual(lineLimit: Int?) -> some View {
         HStack(alignment: .center, spacing: AppTheme.spacing.sm) {
@@ -1961,16 +2037,26 @@ struct HomeTimelineRow: View {
 
             if isDetailPresented == false,
                entry.isCompleted == false,
-               isUrgent || isFollowed || keepsFollowSlot || swipeFollowTarget != nil {
+               showsFlag || showsBall {
                 HStack(spacing: AppTheme.spacing.xs) {
-                    if isUrgent {
+                    if let swipeFlagTarget {
+                        Image(systemName: "flag.fill")
+                            .frame(width: TaskSwipeMotion.titleFlagWidth, height: 18)
+                            .modifier(SwipeTitleSlot(target: swipeFlagTarget, flag: true))
+                            .onAppear { keepsFlagSlot = false }
+                    } else if showsFlag {
                         Image(systemName: "flag.fill")
                             .foregroundStyle(AppTheme.colors.coral)
-                            .accessibilityLabel("紧急")
+                            .modifier(TitleBadgeMotion(
+                                active: isUrgent, expanded: onEditTask != nil, keepsSlot: $keepsFlagSlot
+                            ))
+                            .frame(width: TaskSwipeMotion.titleFlagWidth, height: 18)
                     }
 
                     if let swipeFollowTarget {
-                        SwipeFollowSlot(target: swipeFollowTarget)
+                        Color.clear
+                            .frame(width: TaskSwipeMotion.ballDiameter, height: TaskSwipeMotion.ballDiameter)
+                            .modifier(SwipeTitleSlot(target: swipeFollowTarget, flag: false))
                             .onAppear { keepsFollowSlot = false }
                     } else if isFollowed || keepsFollowSlot {
                         titleFollowBall
@@ -1978,12 +2064,13 @@ struct HomeTimelineRow: View {
                 }
                 .font(AppTheme.typography.sized(15, weight: .semibold))
                 .fixedSize()
+                .anchorPreference(key: TitleBadgeCenter.self, value: .center) { $0 }
+                .padding(.trailing, showsFlag && showsBall ? 12 : 0)
             }
         }
     }
 
     private var titleFollowBall: some View {
-        let duration = reduceMotion ? 0.12 : TaskSwipeMotion.departureDuration
         // A row already followed on mount, or receiving the swipe ball,
         // starts at rest. Only a newly inserted inline badge springs in.
         let arriving = onEditTask != nil && isFollowed && !keepsFollowSlot
@@ -1992,25 +2079,10 @@ struct HomeTimelineRow: View {
             .animation(eyesClosed ? .easeInOut(duration: TaskSwipeMotion.eyeCloseDuration)
                                   : .easeOut(duration: 0.12).delay(0.06), value: eyesClosed)
             .frame(width: TaskSwipeMotion.ballDiameter, height: TaskSwipeMotion.ballDiameter)
-            .frame(width: TaskSwipeMotion.hit, height: TaskSwipeMotion.hit)
-            .modifier(TitleFollowArrival(progress: arriving ? 0 : 1))
-            .animation(.linear(duration: reduceMotion ? 0.12 : 0.48), value: keepsFollowSlot)
-            .modifier(TaskFollowDeparture(progress: isFollowed || reduceMotion ? 0 : 1))
-            .opacity(reduceMotion && !isFollowed ? 0 : 1)
-            .animation(isFollowed ? .easeOut(duration: 0.12) : .linear(duration: duration), value: isFollowed)
+            .modifier(TitleBadgeMotion(
+                active: isFollowed, expanded: onEditTask != nil, keepsSlot: $keepsFollowSlot
+            ))
             .frame(width: TaskSwipeMotion.ballDiameter, height: TaskSwipeMotion.ballDiameter)
-            .anchorPreference(key: TitleFollowCenter.self, value: .center) { $0 }
-            .accessibilityHidden(true)
-            .task(id: isFollowed) {
-                if isFollowed {
-                    keepsFollowSlot = true
-                    return
-                }
-                // Keep the title width stable until the last dot disappears.
-                // A rollback or a new follow cancels this removal.
-                do { try await Task.sleep(for: .seconds(duration)) } catch { return }
-                keepsFollowSlot = false
-            }
     }
 
     @ViewBuilder

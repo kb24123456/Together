@@ -9,9 +9,11 @@ nonisolated enum MascotConfirmationMotion {
         var secondaryOpacity: CGFloat = 1
     }
 
+    // Optical centers of the projected Metal eyes in a 40pt body, also
+    // shared by the launch landing. The 512px reference checks both themes.
     static let idle = Pose(
-        main: [CGPoint(x: 16.52, y: 13.32), CGPoint(x: 16.52, y: 16.17), CGPoint(x: 16.52, y: 19.02)],
-        secondary: [CGPoint(x: 25.98, y: 13.32), CGPoint(x: 25.98, y: 19.02)]
+        main: [CGPoint(x: 16.56, y: 13.44), CGPoint(x: 16.56, y: 16.29), CGPoint(x: 16.56, y: 19.14)],
+        secondary: [CGPoint(x: 25.91, y: 13.44), CGPoint(x: 25.91, y: 19.14)]
     )
     static let start = CGPoint(x: 13, y: 20)
     static let corner = CGPoint(x: 18.2, y: 25.1)

@@ -6,6 +6,23 @@ struct TodoDisclosureScrollBehavior: ScrollTargetBehavior {
     static let scrollReserve: CGFloat = 64
     private static let gradientGap: CGFloat = 24
 
+    // ScrollGeometry.containerSize already excludes the safe-area bars.
+    // scrollTo(y:) uses distance from the top, including the top inset once.
+    static func compactRange(_ geometry: ScrollGeometry) -> CGFloat {
+        let range = geometry.contentSize.height - geometry.containerSize.height
+        return range > scrollReserve + 0.5 ? range : 0
+    }
+
+    struct Return: Equatable {
+        let minimumHeight: CGFloat
+        let targetY: CGFloat
+    }
+
+    static func collapseReturn(_ geometry: ScrollGeometry, compactRange: CGFloat) -> Return? {
+        guard geometry.contentOffset.y + geometry.contentInsets.top > compactRange + 0.5 else { return nil }
+        return Return(minimumHeight: geometry.contentSize.height, targetY: compactRange)
+    }
+
     // Reserve the actual obscured area in the viewport too. A lazy stack may
     // re-anchor to the viewport edge when its estimated content height changes.
     func bottomPadding(viewportBottom: CGFloat?) -> CGFloat {
@@ -88,6 +105,7 @@ struct TodoQuickActions: View {
 }
 
 private struct TodoQuickContent: View {
+    @Environment(\.subtaskPresentation) private var progress
     let entry: HomeTimelineEntry
     let draft: TaskDraft
     let onChange: (TodoQuickChange) -> Void
@@ -97,6 +115,10 @@ private struct TodoQuickContent: View {
         let note = TaskSharedIdentityContent.make(entry: entry).note
         let hasAttachment = screenshots[entry.id]?.thumbnail != nil
         VStack(alignment: .leading, spacing: 0) {
+            if let progress, progress.belowTitle {
+                SubtaskProgressView(progress: progress)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
             if hasAttachment {
                 TaskScreenshotButton(taskID: entry.itemID)
                     .padding(.leading, HomeInlineTaskLayoutMetrics.taskTitleLeadingInset)
@@ -109,6 +131,7 @@ private struct TodoQuickContent: View {
             }
             ForEach(draft.subtasks.enumerated(), id: \.element.id) { index, subtask in
                 TodoQuickSubtask(subtask: subtask) {
+                    progress?.record(subtask.id, !subtask.isCompleted)
                     onChange(.subtask(subtask.id, completed: !subtask.isCompleted))
                 }
                 .padding(.top, index == 0 ? AppTheme.hierarchy.spacing.inline : 0)
@@ -119,6 +142,7 @@ private struct TodoQuickContent: View {
 
 /// The text is deliberately read-only. Editing a title belongs to TaskDetailView.
 private struct TodoQuickSubtask: View {
+    @Environment(\.subtaskPresentation) private var progress
     let subtask: TaskSubtaskDraft
     let toggle: () -> Void
 
@@ -130,13 +154,13 @@ private struct TodoQuickSubtask: View {
         } label: {
             HStack(spacing: AppTheme.spacing.sm) {
                 TaskCompletionMark(isChecked: subtask.isCompleted, size: 20)
+                    .transaction { transaction in
+                        if subtask.isCompleted && progress?.tap(for: subtask.id) == nil {
+                            transaction.disablesAnimations = true
+                        }
+                    }
                     .frame(width: HomeInlineTaskLayoutMetrics.checkboxSize)
-                Text(subtask.title)
-                    .font(AppTheme.typography.scaled(15, weight: .medium, relativeTo: .body))
-                    .foregroundStyle(subtask.isCompleted ? AppTheme.colors.bodySecondary : AppTheme.colors.body)
-                    .strikethrough(subtask.isCompleted)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
+                SubtaskTitle(subtask: subtask)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())

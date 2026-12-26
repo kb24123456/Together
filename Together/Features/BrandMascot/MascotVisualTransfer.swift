@@ -1,5 +1,4 @@
 import UIKit
-import RiveRuntime
 #if DEBUG
 import OSLog
 #endif
@@ -13,7 +12,6 @@ final class MascotVisualTransfer {
     var onNoticePresented: ((MascotNoticeRequest) -> Void)?
     private let overlay = UIView()
     private var launchFace: MascotLaunchFace?
-    private var animatedArtwork = false
     private let noticeView = TaskUpdateNotice(frame: .zero)
     private var noticeState = MascotNoticeState()
     private var noticeAnimator: UIViewPropertyAnimator?
@@ -24,6 +22,7 @@ final class MascotVisualTransfer {
     private var notifiedNoticeID: UUID?
     private var noticeStartScheduled = false
     private var isDark = false
+    private var fallbackAsset: String?
     private var state = MascotTransferState()
     private var anchors: [UUID: WeakAnchor] = [:]
     private weak var galleryHost: GalleryMascotContainer?
@@ -38,7 +37,6 @@ final class MascotVisualTransfer {
     private weak var editorController: UIViewController?
     private var motionAllowed = false
     private var visible = false
-    private var playbackAllowed = false
     private static let defaultEntranceDuration: TimeInterval = 0.34
 
     private struct WeakAnchor {
@@ -72,17 +70,18 @@ final class MascotVisualTransfer {
         DispatchQueue.main.async { view.removeFromSuperview() }
     }
 
-    func update(rive: Rive?, animatedArtwork: Bool, staticAsset: String,
-                playbackAllowed: Bool, motionAllowed: Bool, visible: Bool, isDark: Bool = false) {
+    func update(presentation: MascotPresentation, staticAsset: String,
+                motionAllowed: Bool, visible: Bool, isDark: Bool = false) {
         let themeChanged = self.isDark != isDark
         self.isDark = isDark
         artwork.confirmation.configure(isDark: isDark)
-        self.playbackAllowed = playbackAllowed
         self.visible = visible
-        artwork.riveView.rive = rive
-        self.animatedArtwork = animatedArtwork
+        artwork.runtime.synchronize(presentation, isDark: isDark)
         if themeChanged { launchFace?.configure(isDark: isDark) }
-        artwork.imageView.image = UIImage(named: staticAsset)
+        if fallbackAsset != staticAsset || themeChanged {
+            fallbackAsset = staticAsset
+            artwork.runtime.canvas.fallback.image = UIImage(named: staticAsset)
+        }
         // The first inactive frame can already show the themed idle image.
         artwork.isHidden = !visible && !(state.settledSurface == .launch && state.transition == nil)
         let stopsMotion = self.motionAllowed && !motionAllowed
@@ -140,7 +139,7 @@ final class MascotVisualTransfer {
         }
         if anchor.surface == .home, self.anchor(for: .home) == nil { cancelNotice() }
         if artwork.superview === anchor, state.transition == nil {
-            artwork.riveView.isPaused = true
+            artwork.runtime.display(false)
             dock(at: state.settledSurface)
         }
     }
@@ -340,7 +339,7 @@ final class MascotVisualTransfer {
               !entrance.animationFinished, entrance.geometryReady || entrance.nativeFinished,
               let transition = state.transition, transition.id == entrance.id else { return }
         if entrance.nativeFinished, anchor(for: transition.destination) == nil {
-            artwork.riveView.isPaused = true
+            artwork.runtime.display(false)
             artwork.removeFromSuperview()
             overlay.removeFromSuperview()
             return
@@ -531,7 +530,7 @@ final class MascotVisualTransfer {
             parent = anchor
             frame = anchor.bounds
         } else {
-            artwork.riveView.isPaused = true
+            artwork.runtime.display(false)
             artwork.removeFromSuperview()
             overlay.removeFromSuperview()
             return
@@ -779,6 +778,7 @@ final class MascotVisualTransfer {
         guard let face = launchFace else { return }
         launchFace = nil
         updatePlayback()
+        if animated && motionAllowed && visible { artwork.runtime.land() }
         guard animated && motionAllowed && visible else {
             face.removeFromSuperview()
             return
@@ -792,18 +792,18 @@ final class MascotVisualTransfer {
     }
 
     private func updatePlayback() {
-        artwork.riveView.isHidden = launchFace != nil || !animatedArtwork
-        artwork.imageView.isHidden = launchFace != nil || animatedArtwork
-        let coveredByConfirmation = noticeView.superview != nil && !artwork.confirmation.isHidden
-        artwork.riveView.isPaused = launchFace != nil
-            || !(playbackAllowed && visible && artwork.window != nil && !coveredByConfirmation)
+        let covered = launchFace != nil || (noticeView.superview != nil && !artwork.confirmation.isHidden)
+        artwork.runtime.canvas.isHidden = launchFace != nil
+        // A transient detach while reparenting must neither consume an arrival
+        // reaction before the first anchor exists nor reset an ongoing action.
+        guard artwork.window != nil || !visible || covered else { return }
+        artwork.runtime.display(visible && !covered, underneathConfirmation: visible && covered && launchFace == nil)
     }
 }
 
 final class MascotArtworkView: UIView {
     static let canvasSide: CGFloat = 40 * 512 / 368
-    let riveView = RiveUIView(rive: nil, isPaused: true)
-    let imageView = UIImageView()
+    let runtime = MascotRuntime()
     let confirmation = MascotConfirmationView()
     var onWindowChanged: (() -> Void)?
 
@@ -811,14 +811,9 @@ final class MascotArtworkView: UIView {
         super.init(frame: CGRect(x: 0, y: 0, width: Self.canvasSide, height: Self.canvasSide))
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
-        riveView.frameRate = .fps(30)
-        riveView.isUserInteractionEnabled = false
-        imageView.contentMode = .scaleAspectFit
-        for child in [riveView, imageView] {
-            child.frame = bounds
-            child.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            addSubview(child)
-        }
+        runtime.canvas.frame = bounds
+        runtime.canvas.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(runtime.canvas)
         confirmation.frame = MascotNoticeGeometry.body(in: bounds)
         addSubview(confirmation)
     }

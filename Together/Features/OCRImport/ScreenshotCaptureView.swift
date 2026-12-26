@@ -8,6 +8,8 @@ struct ScreenshotCaptureView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isMascotSurfaceUncovered) private var uncovered
+    @State private var thinkingCrop: CGRect?
     @State private var draft = ScreenshotCaptureDraft()
     @State private var didSignalReady = false
     @State private var isDragging = false
@@ -18,6 +20,12 @@ struct ScreenshotCaptureView: View {
     @FocusState private var editingTitle: Bool
 
     private var title: String { draft.fields.title.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var waitingCrop: CGRect? {
+        guard draft.suggestion == nil, !isDragging, !editingTitle, !isSaving, !showsTime,
+              !showsSaveError, scenePhase == .active, uncovered else { return nil }
+        return draft.selection
+    }
 
     var body: some View {
         NavigationStack {
@@ -37,6 +45,14 @@ struct ScreenshotCaptureView: View {
             .toolbarBackground(.hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    if let waitingCrop, thinkingCrop == waitingCrop {
+                        RecognitionMascot()
+                            .frame(width: 42, height: 42)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消", systemImage: "xmark", action: cancel)
                         .labelStyle(.iconOnly)
@@ -79,6 +95,14 @@ struct ScreenshotCaptureView: View {
         .sensoryFeedback(.selection, trigger: draft.selection)
         .sensoryFeedback(.selection, trigger: editingTitle) { _, focused in focused }
         .sensoryFeedback(.error, trigger: showsSaveError) { _, shown in shown }
+        // This visual delay is independent of the OCR debounce. Never delay the draft.
+        .task(id: waitingCrop) { [crop = waitingCrop] in
+            thinkingCrop = nil
+            guard let crop else { return }
+            do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
+            guard !Task.isCancelled, waitingCrop == crop else { return }
+            thinkingCrop = crop
+        }
         // A recognition result can change the height of the notes and move the crop handles.
         .task(id: isDragging ? nil : draft.selection) { [selection = draft.selection] in
             guard !isDragging, draft.suggestion == nil else { return }
@@ -222,4 +246,30 @@ private struct ScreenshotTimePicker: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: UIDatePicker, context: Context) {}
+}
+
+/// The full-screen capture covers the root navigation artwork. Only its own
+/// real pending recognition can show this pose. Progress remains accessible.
+private struct RecognitionMascot: UIViewRepresentable {
+    @Environment(\.allowsMascotMotion) private var play
+    @Environment(\.colorScheme) private var scheme
+
+    func makeCoordinator() -> MascotRuntime { MascotRuntime() }
+
+    func makeUIView(context: Context) -> MascotCanvas {
+        let canvas = context.coordinator.canvas
+        canvas.fallback.image = UIImage(named: "MascotThinking")
+        return canvas
+    }
+
+    func updateUIView(_ view: MascotCanvas, context: Context) {
+        context.coordinator.synchronize(
+            MascotPresentation(mode: 3, isPlaying: play, staticPose: .thinking), isDark: scheme == .dark
+        )
+        context.coordinator.display(play)
+    }
+
+    static func dismantleUIView(_ view: MascotCanvas, coordinator: MascotRuntime) {
+        coordinator.display(false)
+    }
 }

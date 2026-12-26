@@ -1,11 +1,33 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import Together
 
 @MainActor
 @Suite("待办行内快捷操作")
 struct TodoQuickChangeTests {
+    private func alpha(_ image: CGImage, x: Int, y: Int) throws -> UInt8 {
+        let pixel = try #require(image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
+        let context = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                             bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return try #require(context.data).load(fromByteOffset: 3, as: UInt8.self)
+    }
+
+    @Test func shadowLeavesTheCardClearEvenBeforeItsFillAppears() throws {
+        for height in [76, 260] {
+            let renderer = ImageRenderer(content: TodoInlineSurface.outerShadow
+                .frame(width: 300, height: CGFloat(height)).padding(32))
+            renderer.scale = 1
+            let image = try #require(renderer.cgImage)
+            #expect(try alpha(image, x: 182, y: 32 + height / 2) == 0)
+            #expect(try alpha(image, x: 36, y: 32 + height / 2) == 0)
+            #expect(try alpha(image, x: 182, y: 36 + height) > 0)
+        }
+    }
+
     @Test func inlinePillsShareTheSurfaceCornerInsetAndKeepTheirHitTargets() {
         let radius = TaskAttributeToolbarMetrics.labelHeight / 2
         let hitRadius = TaskAttributeToolbarMetrics.rowHeight / 2
@@ -68,6 +90,31 @@ struct TodoQuickChangeTests {
         let tail = behavior.disclosureRect(long, viewport: 680)
         #expect(tail.height == 680)
         #expect(tail.minY == long.maxY - 546)
+    }
+
+    @Test func collapseOnlyMovesPastTheCompactScrollBoundary() {
+        func geometry(_ height: CGFloat, _ distance: CGFloat) -> ScrollGeometry {
+            ScrollGeometry(contentOffset: CGPoint(x: 0, y: distance - 60),
+                           contentSize: CGSize(width: 390, height: height),
+                           contentInsets: EdgeInsets(top: 60, leading: 0, bottom: 90, trailing: 0),
+                           containerSize: CGSize(width: 390, height: 700))
+        }
+        typealias Behavior = TodoDisclosureScrollBehavior
+        let short = Behavior.compactRange(geometry(764, 0))
+        #expect(short == 0)
+        #expect(Behavior.collapseReturn(geometry(1200, 0), compactRange: short) == nil)
+        #expect(Behavior.collapseReturn(geometry(1200, 84), compactRange: short) == .init(minimumHeight: 1200, targetY: 0))
+        let long = Behavior.compactRange(geometry(2400, 0))
+        #expect(long == 1700)
+        for distance: CGFloat in [-10, 500, 1690, 1700, 1700.3] {
+            #expect(Behavior.collapseReturn(geometry(3100, distance), compactRange: long) == nil)
+        }
+        // 97pt beyond the compact end, less than the combined bar insets.
+        // Counting those insets twice let this viewport snap during collapse.
+        for distance: CGFloat in [1701, 1797, 1900] {
+            let target = Behavior.collapseReturn(geometry(3100, distance), compactRange: long)
+            #expect(target == .init(minimumHeight: 3100, targetY: 1700))
+        }
     }
 
     @Test func elapsedTimeUsesActualDuration() {

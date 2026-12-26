@@ -155,12 +155,18 @@ final class HomeViewModel {
     var externalRouteErrorMessage: String?
     /// Transient UI feedback for a successful local completion, independent of reloads and sync.
     private(set) var completionFeedbackRevision: UInt64 = 0
+    /// The gallery and the timeline share a model. A save from a different
+    /// surface must not become a wink if the user switches tabs mid-save.
+    private(set) var galleryCompletionRevision: UInt64 = 0
     /// Only a saved check in the todo list can start a count lift.
     private(set) var inlineCompletionRevision: UInt64 = 0
     private(set) var settledInlineCompletionRevision: UInt64 = 0
+    @ObservationIgnored private var finalInlineCompletion: (revision: UInt64, day: Date)?
     /// Emitted by confirmed detail edits and quick actions; the presenter consumes it once.
     private(set) var updateFeedback: TaskUpdateFeedback?
     @ObservationIgnored private var updateFeedbackGeneration: UInt64 = 0
+    // Consumed at the native sheet's dismissal, never from a filtered or synced count alone.
+    @ObservationIgnored private var pendingOverdueRelief = false
     var failedExternalRouteTaskID: UUID?
     var onRetryExternalTaskRoute: ((UUID) -> Void)?
     private(set) var reloadRevision = 0
@@ -173,6 +179,7 @@ final class HomeViewModel {
     private var animatingCompletionOccurrenceKeys: Set<HomeItemOccurrenceKey> = []
     private var animatingReopeningOccurrenceKeys: Set<HomeItemOccurrenceKey> = []
     private var taskFollowMutationIDs: Set<UUID> = []
+    private var timelineHolds: [UUID: TodoTimelineHold] = [:]
     private var quickQueues: [UUID: TodoQuickQueue] = [:]
     @ObservationIgnored private var quickWrites: [UUID: Task<Void, Never>] = [:]
     private(set) var completionCounts: [HomeCompletionScope: Int] = [:]
@@ -634,7 +641,20 @@ final class HomeViewModel {
 
     func presentOverdueSheet() {
         guard showsOverdueCapsule else { return }
+        pendingOverdueRelief = false
         isOverdueSheetPresented = true
+    }
+
+    func consumeOverdueRelief() -> Bool {
+        defer { pendingOverdueRelief = false }
+        return pendingOverdueRelief && isViewingToday && !isOverdueSheetPresented
+            && overdueEntryCount == 0 && updateFeedback == nil
+    }
+
+    private func recordOverdueResolution(generation: UInt64) {
+        guard generation == updateFeedbackGeneration, isOverdueSheetPresented, isViewingToday,
+              overdueEntryCount == 0 else { return }
+        pendingOverdueRelief = true
     }
 
     func dismissOverdueSheet() {
@@ -907,6 +927,49 @@ final class HomeViewModel {
         return draft
     }
 
+    // The expanded card (including its close animation) owns any existing hold.
+    // A direct title tap only needs a short-lived hold on a compact row.
+    func clearTitleUrgency(_ id: UUID) -> TodoTimelineHold.Token? {
+        guard let item = item(for: id), quickQueues[id]?.pendingUrgency ?? item.isUrgent,
+              !isBatchSelecting, !isUpdatingTaskFollow(id) else { return nil }
+        let token = timelineHolds[id] == nil ? holdTimelinePosition(for: id) : nil
+        submitQuickChange(.urgent(false), for: id)
+        return token
+    }
+
+    func holdTimelinePosition(for id: UUID) -> TodoTimelineHold.Token? {
+        guard let item = item(for: id) else { return nil }
+        let token = TodoTimelineHold.Token(id)
+        if var existing = timelineHolds[id] {
+            // Reopening during a close inherits the position and unreported edits.
+            existing.token = token
+            existing.finished = false
+            timelineHolds[id] = existing
+        } else {
+            timelineHolds[id] = TodoTimelineHold(token: token, placement: item)
+        }
+        return token
+    }
+
+    func finishTimelineInteraction(_ token: TodoTimelineHold.Token) {
+        guard timelineHolds[token.taskID]?.token == token else { return }
+        timelineHolds[token.taskID]?.finished = true
+        releaseTimelinePositionIfReady(token.taskID)
+    }
+
+    func discardTimelineInteraction(_ token: TodoTimelineHold.Token) {
+        guard timelineHolds[token.taskID]?.token == token else { return }
+        timelineHolds[token.taskID] = nil
+    }
+
+    private func releaseTimelinePositionIfReady(_ id: UUID) {
+        guard let hold = timelineHolds[id], hold.finished, !isUpdatingTimelineItem(id) else { return }
+        timelineHolds[id] = nil
+        guard let item = item(for: id), !isTimelineCompleted(item),
+              let feedback = hold.edits?.feedback(calendar: calendar) else { return }
+        updateFeedback = feedback
+    }
+
     // This work belongs to the task, not the lifetime of its expanded row.
     func submitQuickChange(_ change: TodoQuickChange, for id: UUID) {
         guard selectedItemID != id, !isUpdatingTaskFollow(id),
@@ -922,6 +985,7 @@ final class HomeViewModel {
             defer {
                 quickQueues[id] = nil
                 quickWrites[id] = nil
+                releaseTimelinePositionIfReady(id)
             }
             while let batch = quickQueues[id], !batch.changes.isEmpty {
                 guard let current = item(for: id), current.spaceID == spaceID,
@@ -975,7 +1039,10 @@ final class HomeViewModel {
         taskFollowMutationIDs.insert(itemID)
         replaceItemPreservingOrder(optimistic)
 
-        defer { taskFollowMutationIDs.remove(itemID) }
+        defer {
+            taskFollowMutationIDs.remove(itemID)
+            releaseTimelinePositionIfReady(itemID)
+        }
         let feedbackGeneration = updateFeedbackGeneration
         do {
             let saved = try await taskApplicationService.setTaskFollowed(
@@ -1057,8 +1124,13 @@ final class HomeViewModel {
         return updateFeedback
     }
 
-    func invalidateUpdateFeedback() {
+    func invalidateUpdateFeedback(preservingEditsFor editorID: UUID? = nil) {
+        for id in timelineHolds.keys where id != editorID {
+            timelineHolds[id]?.edits = nil
+        }
         updateFeedbackGeneration &+= 1
+        pendingOverdueRelief = false
+        finalInlineCompletion = nil
         updateFeedback = nil
     }
 
@@ -1066,7 +1138,11 @@ final class HomeViewModel {
         guard generation == updateFeedbackGeneration,
               let feedback = TaskUpdateFeedback(before: before, after: after, isSnooze: isSnooze, calendar: calendar)
         else { return }
-        updateFeedback = feedback
+        if timelineHolds[after.id] != nil {
+            timelineHolds[after.id]?.record(before: before, after: after, feedback: feedback)
+        } else {
+            updateFeedback = feedback
+        }
     }
 
     @discardableResult
@@ -1119,12 +1195,14 @@ final class HomeViewModel {
         completingOccurrenceKeys.insert(occurrenceKey)
         defer {
             completingOccurrenceKeys.remove(occurrenceKey)
+            releaseTimelinePositionIfReady(itemID)
             animatingCompletionOccurrenceKeys.remove(occurrenceKey)
             animatingReopeningOccurrenceKeys.remove(occurrenceKey)
         }
-        let wasCompleted = items.first(where: { $0.id == itemID }).map {
-            isTimelineCompleted($0, on: referenceDate)
-        }
+        let original = items.first { $0.id == itemID }
+        let wasCompleted = original.map { isTimelineCompleted($0, on: referenceDate) }
+        let fromOverdue = isOverdueSheetPresented && original.map(isOverdueTimelineItem) == true
+        let feedbackGeneration = updateFeedbackGeneration
 
         do {
             let saved = try await taskApplicationService.toggleTaskCompletion(
@@ -1137,10 +1215,22 @@ final class HomeViewModel {
             var inlineRevision: UInt64?
             if wasCompleted == false, didCompleteTimelineItem, saved.id == itemID {
                 completionFeedbackRevision &+= 1
+                if case .galleryControl = trigger, feedbackGeneration == updateFeedbackGeneration,
+                   spaceID == sessionStore.currentSpace?.id {
+                    galleryCompletionRevision = completionFeedbackRevision
+                }
                 if case .inlineControl = trigger, spaceID == sessionStore.currentSpace?.id,
                    let completedAt = saved.completedAt, calendar.isDateInToday(completedAt) {
                     inlineCompletionRevision &+= 1
                     inlineRevision = inlineCompletionRevision
+                    finalInlineCompletion = nil
+                    if feedbackGeneration == updateFeedbackGeneration, isViewingToday,
+                       calendar.isDateInToday(referenceDate), let original,
+                       !original.isDraft, original.archivedAt == nil,
+                       calendar.isDateInToday(activeTimelineSectionKey(for: original).dayStart),
+                       !hasWorkThroughToday(excluding: itemID) {
+                        finalInlineCompletion = (inlineCompletionRevision, referenceDate)
+                    }
                 }
             }
             switch trigger {
@@ -1171,7 +1261,7 @@ final class HomeViewModel {
                     }
                     try? await Task.sleep(for: .milliseconds(90))
                 }
-            case .expandedControl:
+            case .expandedControl, .galleryControl:
                 if didCompleteTimelineItem {
                     animatingCompletionOccurrenceKeys.insert(occurrenceKey)
                     try? await Task.sleep(for: .milliseconds(680))
@@ -1206,6 +1296,9 @@ final class HomeViewModel {
                     replaceItemPreservingOrder(saved)
                 }
             }
+            if fromOverdue, wasCompleted == false, didCompleteTimelineItem, saved.id == itemID {
+                recordOverdueResolution(generation: feedbackGeneration)
+            }
             emitTaskMutation(spaceID: spaceID)
             await reconcileHomeItems(spaceID: spaceID, refreshCounts: inlineRevision == nil)
             return true
@@ -1213,6 +1306,28 @@ final class HomeViewModel {
             presentOperationError("任务状态更新失败，请重试。")
             return false
         }
+    }
+
+    /// Include overdue work. Other successful checks in this burst can still
+    /// be visually crossing out their titles when the last save succeeds.
+    private func hasWorkThroughToday(excluding savedID: UUID? = nil) -> Bool {
+        let today = calendar.startOfDay(for: selectedDate)
+        return items.contains { item in
+            guard item.id != savedID, !item.isDraft, item.archivedAt == nil,
+                  shouldDisplayInCurrentTimeline(item), !isCompleted(item, on: selectedDate),
+                  !isAnimatingCompletion(for: item.id, on: selectedDate) else { return false }
+            return activeTimelineSectionKey(for: item).dayStart <= today
+        }
+    }
+
+    /// A reload, an empty list or a future-dated check cannot create this event.
+    /// Revalidate after the count lift in case another item arrived or reopened.
+    func isFinalCheckToday(_ revision: UInt64) -> Bool {
+        guard let finalInlineCompletion, finalInlineCompletion.revision == revision,
+              revision == inlineCompletionRevision, revision == settledInlineCompletionRevision,
+              calendar.isDateInToday(finalInlineCompletion.day), isViewingToday,
+              animatingReopeningOccurrenceKeys.isEmpty else { return false }
+        return !hasWorkThroughToday()
     }
 
     func isAnimatingCompletion(for itemID: UUID, on referenceDate: Date) -> Bool {
@@ -1435,6 +1550,7 @@ final class HomeViewModel {
         }
 
         let candidates = overdueTimelineItems
+        let feedbackGeneration = updateFeedbackGeneration
         let totalCount = candidates.count
         var savedItems: [Item] = []
         var failedIDs: [UUID] = []
@@ -1462,6 +1578,7 @@ final class HomeViewModel {
                     replaceItemPreservingOrder(saved)
                 }
             }
+            if failedIDs.isEmpty { recordOverdueResolution(generation: feedbackGeneration) }
             emitTaskMutation(spaceID: spaceID)
         }
 
@@ -1800,12 +1917,13 @@ final class HomeViewModel {
     }
 
     private func isOverdueTimelineItem(_ item: Item) -> Bool {
-        shouldDisplayInCurrentTimeline(item) && item.isOverdue(on: selectedDate, calendar: calendar)
+        timelineHolds[item.id] == nil && shouldDisplayInCurrentTimeline(item)
+            && item.isOverdue(on: selectedDate, calendar: calendar)
     }
 
     private func isPrimaryIncomplete(_ item: Item) -> Bool {
         shouldDisplayInCurrentTimeline(item) && !isCompleted(item, on: selectedDate)
-            && !(isViewingToday && item.isOverdue(on: selectedDate, calendar: calendar))
+            && !(isViewingToday && isOverdueTimelineItem(item))
     }
 
     private var overdueTimelineItems: [Item] {
@@ -1840,8 +1958,9 @@ final class HomeViewModel {
     }
 
     private func makeActiveTimelineSections(from items: [Item]) -> [HomeTimelineSection] {
+        let holds = timelineHolds
         let grouped = Dictionary(grouping: items) { item in
-            activeTimelineSectionKey(for: item)
+            activeTimelineSectionKey(for: holds[item.id]?.placement ?? item)
         }
 
         let keys = grouped.keys.sorted { lhs, rhs in
@@ -1857,7 +1976,9 @@ final class HomeViewModel {
         return keys.compactMap { key in
             guard let sectionItems = grouped[key], sectionItems.isEmpty == false else { return nil }
             let entries = sectionItems
-                .sorted(by: timelineItemSortPrecedes)
+                .sorted { lhs, rhs in
+                    timelineItemSortPrecedes(holds[lhs.id]?.placement ?? lhs, holds[rhs.id]?.placement ?? rhs)
+                }
                 .map(makeTimelineEntry)
 
             return HomeTimelineSection(
@@ -2050,7 +2171,7 @@ final class HomeViewModel {
             timeText: timelineTimeText(for: item, isCompleted: isCompleted),
             reminderText: timelineReminderText(for: item, isCompleted: isCompleted),
             statusText: statusText(for: item, isCompleted: isCompleted),
-            isUrgent: item.isUrgent,
+            isUrgent: quickQueues[item.id]?.pendingUrgency ?? item.isUrgent,
             isMuted: isCompleted,
             isCompleted: isCompleted,
             timingUrgency: timingUrgency(for: item, isCompleted: isCompleted),
@@ -2066,7 +2187,7 @@ final class HomeViewModel {
 
     private func timelinePresentationID(for item: Item, isCompleted: Bool) -> String {
         let state = isCompleted ? "completed" : "active"
-        let sectionKey = activeTimelineSectionKey(for: item)
+        let sectionKey = activeTimelineSectionKey(for: timelineHolds[item.id]?.placement ?? item)
         let sectionKind = sectionKey.isUnscheduled ? "created" : "scheduled"
         let sectionTimestamp = Int(sectionKey.dayStart.timeIntervalSince1970)
         return "\(state)-\(sectionKind)-\(sectionTimestamp)-\(item.id.uuidString)"
@@ -2215,6 +2336,7 @@ extension HomeViewModel {
     enum CompletionTrigger {
         case inlineControl
         case expandedControl
+        case galleryControl
         case swipeAction
         case taskExpansion
     }

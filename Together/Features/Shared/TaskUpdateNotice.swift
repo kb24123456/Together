@@ -3,7 +3,6 @@ import UIKit
 /// The surface grows; its single, reparented mascot and text never stretch.
 @MainActor
 final class TaskUpdateNotice: UIView {
-    override class var layerClass: AnyClass { CAGradientLayer.self }
     let label = UILabel()
 
     override init(frame: CGRect) {
@@ -28,13 +27,8 @@ final class TaskUpdateNotice: UIView {
             for: .systemFont(ofSize: 15, weight: .medium),
             maximumPointSize: min(24, diameter * 0.6), compatibleWith: traitCollection
         )
-        label.textColor = isDark ? UIColor(white: 0.106, alpha: 1) : .white
-        let gradient = layer as! CAGradientLayer
-        gradient.colors = isDark
-            ? [UIColor(white: 240 / 255, alpha: 1).cgColor, UIColor(white: 213 / 255, alpha: 1).cgColor]
-            : [UIColor(white: 16 / 255, alpha: 1).cgColor, UIColor(white: 3 / 255, alpha: 1).cgColor]
-        gradient.startPoint = CGPoint(x: 0.5, y: 0)
-        gradient.endPoint = CGPoint(x: 0.5, y: 1)
+        label.textColor = MascotPalette.eyes(dark: isDark)
+        backgroundColor = MascotPalette.body(dark: isDark)
         layer.cornerRadius = diameter / 2
         return ceil(label.intrinsicContentSize.width) + diameter + 28
     }

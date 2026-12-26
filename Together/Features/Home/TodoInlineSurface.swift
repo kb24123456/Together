@@ -22,25 +22,53 @@ enum TodoInlineLayout {
     static let verticalInset = edgeInset - hitSlop
 }
 
-struct TodoInlineSurface: View {
+struct TodoInlineSurface: ViewModifier {
+    let expanded: Bool
+    let taskID: UUID
+    let transition: Namespace.ID
+
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.displayScale) private var displayScale
 
-    var body: some View {
-        let outline = RoundedRectangle(cornerRadius: TodoInlineLayout.cornerRadius, style: .continuous)
+    private static let outline = RoundedRectangle(cornerRadius: TodoInlineLayout.cornerRadius, style: .continuous)
+
+    // Punch out the entire interior before fading, even when the fill is transparent.
+    static var outerShadow: some View {
+        outline.fill(.black)
+            .blur(radius: 12)
+            .offset(y: 4)
+            .overlay { outline.fill(.black).blendMode(.destinationOut) }
+            .compositingGroup()
+    }
+
+    func body(content: Content) -> some View {
         let strong = reduceTransparency || contrast == .increased
-        let dark = scheme == .dark
-        outline
-            .fill(AppTheme.colors.surface)
-            .shadow(color: .black.opacity(strong ? 0 : (dark ? 0.22 : 0.065)), radius: 12, y: 4)
-            .overlay {
-                outline.strokeBorder(AppTheme.colors.title.opacity(strong ? 0.44 : 0.10),
-                                     lineWidth: strong ? 1 : 1 / displayScale)
+        content
+            .background {
+                Self.outline.fill(AppTheme.colors.surface)
+                    .overlay {
+                        Self.outline.strokeBorder(AppTheme.colors.title.opacity(strong ? 0.44 : 0.10),
+                                                  lineWidth: strong ? 1 : 1 / displayScale)
+                    }
+                    .opacity(expanded ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            .matchedTransitionSource(id: TaskDetailRoute.todo(taskID), in: transition) {
+                $0.clipShape(RoundedRectangle(cornerRadius: expanded ? TodoInlineLayout.cornerRadius : 0,
+                                             style: .continuous))
+            }
+            // The Zoom source clips any shadow inside it.
+            .background {
+                if !strong {
+                    Self.outerShadow
+                        .opacity(expanded ? (scheme == .dark ? 0.22 : 0.065) : 0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
     }
 }
 

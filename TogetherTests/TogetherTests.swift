@@ -1420,6 +1420,7 @@ struct TogetherTests {
 
         #expect(viewModel.inlineCompletionRevision == 1)
         #expect(viewModel.settledInlineCompletionRevision == 1)
+        #expect(viewModel.isFinalCheckToday(1))
         #expect(viewModel.activeTimelineEntries.isEmpty)
         #expect(viewModel.activeTimelineSections.isEmpty)
         #expect(viewModel.completionCounts[.today] == 1)
@@ -1459,6 +1460,7 @@ struct TogetherTests {
         let saved = await viewModel.completeItem(item.id, trigger: .taskExpansion)
         #expect(saved)
         #expect(viewModel.completionFeedbackRevision == 1)
+        #expect(viewModel.galleryCompletionRevision == 0)
 
         await viewModel.reload()
         #expect(viewModel.completionFeedbackRevision == 1)
@@ -1470,6 +1472,20 @@ struct TogetherTests {
         await viewModel.setItemUrgent(item.id, isUrgent: true)
         #expect(viewModel.completionFeedbackRevision == 1)
         #expect(viewModel.inlineCompletionRevision == 0)
+    }
+
+    @Test func galleryCompletionReactsOnlyToAPendingGalleryCard() async {
+        let item = makeHomeFilterItem(title: "截图里的待办", completedAt: nil, status: .inProgress)
+        let model = makeInlineDetailHomeViewModel(repository: MockItemRepository(items: [item]))
+        await model.reload()
+        #expect(model.galleryCompletionRevision == 0)
+        let completed = await model.completeItem(item.id, trigger: .galleryControl)
+        #expect(completed && model.galleryCompletionRevision == 1)
+        #expect(model.inlineCompletionRevision == 0)
+        await model.reload()
+        await model.completeItem(item.id, trigger: .taskExpansion)
+        #expect(model.galleryCompletionRevision == 1)
+        #expect(model.item(for: item.id)?.status != .completed)
     }
 
     @Test func homeCompletionFeedbackIgnoresUnchangedCompletionAndFailure() async {
@@ -1555,6 +1571,8 @@ struct TogetherTests {
         let results = await [firstSave.value, secondSave.value]
         #expect(results == [true, true])
         #expect(model.settledInlineCompletionRevision == 2)
+        #expect(!model.isFinalCheckToday(1))
+        #expect(model.isFinalCheckToday(2))
         #expect(model.completionCounts[.today] == 2)
         #expect(model.activeTimelineEntries.isEmpty)
     }
@@ -1577,8 +1595,26 @@ struct TogetherTests {
 
         let saved = await completionTask.value
         #expect(saved)
+        #expect(!viewModel.isFinalCheckToday(viewModel.inlineCompletionRevision))
         let completedEntry = try #require(viewModel.completedTimelineEntries.first { $0.itemID == item.id })
         #expect(completedEntry.isCompleted)
+    }
+
+    @Test(arguments: ["tomorrow", "today", "overdue", "sync", "reopen", "switched", "expanded"])
+    func lastCheckNeedsTheMatchingLocalRevisionAndAnEmptyDay(_ situation: String) async {
+        let first = makeHomeFilterItem(title: "今天收尾", completedAt: nil, status: .inProgress)
+        var other = makeHomeFilterItem(title: "另一项", completedAt: nil, status: .inProgress)
+        let delta = situation == "overdue" ? -1 : situation == "today" ? 0 : 1
+        other.dueAt = Calendar.current.date(byAdding: .day, value: delta, to: .now)
+        let model = makeInlineDetailHomeViewModel(repository: MockItemRepository(items: [first, other]))
+        await model.reload()
+        #expect(!model.isFinalCheckToday(0))
+        let result = await model.completeItem(first.id, trigger: situation == "expanded" ? .expandedControl : .inlineControl)
+        #expect(result)
+        if situation == "sync" { model.items.append(makeHomeFilterItem(title: "刚同步", completedAt: nil, status: .inProgress)) }
+        if situation == "switched" { model.invalidateUpdateFeedback() }
+        if situation == "reopen" { await model.completeItem(first.id) }
+        #expect(model.isFinalCheckToday(1) == (situation == "tomorrow"))
     }
 
     @Test func recurringTaskCompletionOnlyAppliesToSelectedOccurrence() async throws {
@@ -2981,6 +3017,35 @@ struct TogetherTests {
         #expect(service.capturedRescheduleRemindAt == capturedDueAt.addingTimeInterval(-1))
     }
 
+    @Test(arguments: ["complete", "bulk", "dismiss", "sync", "interrupted", "otherDay"])
+    func overdueReliefBelongsOnlyToTheLocalResolution(_ action: String) async throws {
+        let today = Calendar.current.startOfDay(for: .now)
+        var item = makeHomeFilterItem(title: "最后一件", completedAt: nil, status: .inProgress)
+        item.dueAt = today.addingTimeInterval(-3600)
+        let model = makeInlineDetailHomeViewModel(repository: MockItemRepository(items: [item]))
+        await model.reload()
+        model.presentOverdueSheet()
+        #expect(model.isOverdueSheetPresented)
+        switch action {
+        case "complete":
+            let saved = await model.completeItem(item.id, trigger: .expandedControl)
+            #expect(saved)
+        case "bulk", "interrupted", "otherDay":
+            let result = await model.rescheduleAllOverdueItemsToToday()
+            #expect(result.succeededIDs == [item.id])
+            if action == "interrupted" { model.invalidateUpdateFeedback() }
+            if action == "otherDay" { model.selectDate(today.addingTimeInterval(-3600)) }
+        case "sync":
+            model.items = []
+        default:
+            break
+        }
+        model.dismissOverdueSheet()
+        let expected = action == "bulk" || action == "complete"
+        #expect(model.consumeOverdueRelief() == expected)
+        #expect(model.consumeOverdueRelief() == false)
+    }
+
     @Test func bulkOverdueRescheduleKeepsFailuresInSheetSource() async throws {
         let calendar = Calendar.current
         let todayStart = calendar.startOfDay(for: .now)
@@ -3007,8 +3072,10 @@ struct TogetherTests {
         )
         await viewModel.reload()
 
+        viewModel.presentOverdueSheet()
         let result = await viewModel.rescheduleAllOverdueItemsToToday()
-
+        viewModel.dismissOverdueSheet()
+        #expect(viewModel.consumeOverdueRelief() == false)
         #expect(Set(result.succeededIDs) == [succeeds.id])
         #expect(Set(result.failedIDs) == [fails.id])
         #expect(viewModel.overdueSummaryEntries.map(\.id) == [fails.id])
@@ -4376,6 +4443,151 @@ struct TogetherTests {
         #expect(saved.isUrgent && saved.status == .inProgress)
         #expect(saved.title == item.title && saved.notes == item.notes)
         #expect(try await repository.fetchItem(itemID: other.id)?.title == other.title)
+    }
+
+    @Test func disclosureKeepsPositionThroughEditorAndCombinesConfirmedChanges() async throws {
+        let today = Calendar.current.startOfDay(for: .now)
+        var first = makeHomeFilterItem(title: "第一项", completedAt: nil, status: .inProgress)
+        first.dueAt = today
+        var item = makeHomeFilterItem(title: "卡片", completedAt: nil, status: .inProgress)
+        item.dueAt = today
+        item.sortOrder = 1
+        let repository = MockItemRepository(items: [first, item])
+        let model = makeInlineDetailHomeViewModel(repository: repository)
+        await model.reload()
+        let original = try #require(model.activeTimelineSections.first?.entries.last)
+        let token = try #require(model.holdTimelinePosition(for: item.id))
+        model.submitQuickChange(.urgent(true), for: item.id)
+        await model.waitForQuickChanges(for: item.id)
+        #expect(try await repository.fetchItem(itemID: item.id)?.isUrgent == true)
+        #expect(model.activeTimelineSections.first?.entries.last?.id == item.id)
+        let tomorrow = try #require(Calendar.current.date(byAdding: .day, value: 1, to: today))
+        model.submitQuickChange(.schedule(date: tomorrow, time: nil, reminderOffset: nil), for: item.id)
+        await model.waitForQuickChanges(for: item.id)
+        await model.setTaskFollowed(item.id, isFollowed: true)
+        #expect(model.consumeUpdateFeedback() == nil)
+        model.presentItemDetail(item.id)
+        model.invalidateUpdateFeedback(preservingEditsFor: item.id)
+        model.updateDraftTitle("新标题")
+        #expect(await model.saveInlineDetailDraft(allowsUpdateFeedback: true))
+        model.dismissItemDetail()
+        await model.reload()
+        #expect(model.activeTimelineSections.count == 1)
+        let edited = try #require(model.activeTimelineSections.first?.entries.last)
+        #expect(edited.presentationID == original.presentationID)
+        #expect(edited.title == "新标题" && edited.isUrgent)
+        #expect(model.consumeUpdateFeedback() == nil)
+        model.finishTimelineInteraction(token)
+        #expect(model.activeTimelineSections.last?.dayStart == tomorrow)
+        #expect(model.activeTimelineSections.count == 2)
+        #expect(model.consumeUpdateFeedback()?.changedFields == ["日期", "优先级", "关注", "标题"])
+        #expect(model.consumeUpdateFeedback() == nil)
+    }
+
+    @Test func disclosureRetainsOverdueRowAndIgnoresInterruptedClose() async throws {
+        let today = Calendar.current.startOfDay(for: .now)
+        var item = makeHomeFilterItem(title: "改期", completedAt: nil, status: .inProgress)
+        item.dueAt = today
+        let model = makeInlineDetailHomeViewModel(repository: MockItemRepository(items: [item]))
+        await model.reload()
+        let old = try #require(model.holdTimelinePosition(for: item.id))
+        let yesterday = try #require(Calendar.current.date(byAdding: .day, value: -1, to: today))
+        model.submitQuickChange(.schedule(date: yesterday, time: nil, reminderOffset: nil), for: item.id)
+        let reopened = try #require(model.holdTimelinePosition(for: item.id))
+        model.finishTimelineInteraction(old)
+        await model.waitForQuickChanges(for: item.id)
+        #expect(model.overdueEntryCount == 0)
+        #expect(model.activeTimelineSections.first?.dayStart == today)
+        #expect(model.updateFeedback == nil)
+        model.finishTimelineInteraction(reopened)
+        #expect(model.activeTimelineSections.isEmpty)
+        #expect(model.overdueEntryCount == 1)
+        #expect(model.consumeUpdateFeedback()?.changedFields == ["日期"])
+    }
+
+    @Test func closingWithPendingWriteSuppressesRevertedAndInvalidatedEdits() async throws {
+        var item = makeHomeFilterItem(title: "撤销", completedAt: nil, status: .inProgress)
+        item.dueAt = Calendar.current.startOfDay(for: .now)
+        let model = makeInlineDetailHomeViewModel(repository: MockItemRepository(items: [item]))
+        await model.reload()
+        let token = try #require(model.holdTimelinePosition(for: item.id))
+        model.submitQuickChange(.urgent(true), for: item.id)
+        await model.waitForQuickChanges(for: item.id)
+        model.submitQuickChange(.urgent(false), for: item.id)
+        model.finishTimelineInteraction(token)
+        #expect(model.updateFeedback == nil)
+        await model.waitForQuickChanges(for: item.id)
+        #expect(model.updateFeedback == nil)
+        let next = try #require(model.holdTimelinePosition(for: item.id))
+        model.submitQuickChange(.urgent(true), for: item.id)
+        await model.waitForQuickChanges(for: item.id)
+        model.invalidateUpdateFeedback()
+        model.finishTimelineInteraction(next)
+        #expect(model.updateFeedback == nil)
+        #expect(model.item(for: item.id)?.isUrgent == true)
+    }
+
+    @Test func heldSwipeShowsPendingFlagAndReordersOnceOnRelease() async throws {
+        let today = Calendar.current.startOfDay(for: .now)
+        var first = makeHomeFilterItem(title: "前一条", completedAt: nil, status: .inProgress)
+        first.dueAt = today
+        var item = makeHomeFilterItem(title: "左滑任务", completedAt: nil, status: .inProgress)
+        item.dueAt = today
+        item.sortOrder = 1
+        let model = makeInlineDetailHomeViewModel(repository: MockItemRepository(items: [first, item]))
+        await model.reload()
+        let token = try #require(model.holdTimelinePosition(for: item.id))
+        model.submitQuickChange(.urgent(true), for: item.id)
+        #expect(model.activeTimelineSections.first?.entries.last?.isUrgent == true)
+        model.finishTimelineInteraction(token)
+        #expect(model.activeTimelineSections.first?.entries.last?.id == item.id)
+        await model.waitForQuickChanges(for: item.id)
+        #expect(model.activeTimelineSections.first?.entries.first?.id == item.id)
+        #expect(model.consumeUpdateFeedback()?.changedFields == ["优先级"])
+        model.finishTimelineInteraction(token)
+        #expect(model.updateFeedback == nil)
+    }
+
+    @Test func titleFlagClearsOnlyUrgencyAndRespectsTheCurrentDisclosure() async throws {
+        let today = Calendar.current.startOfDay(for: .now)
+        var first = makeHomeFilterItem(title: "普通", completedAt: nil, status: .inProgress)
+        first.dueAt = today
+        var item = makeHomeFilterItem(title: "紧急并关注", completedAt: nil, status: .inProgress)
+        item.dueAt = today
+        item.sortOrder = 1
+        item.isUrgent = true
+        item.isFollowed = true
+        for expanded in [false, true] {
+            let model = makeInlineDetailHomeViewModel(repository: MockItemRepository(items: [first, item]))
+            await model.reload()
+            let card = expanded ? model.holdTimelinePosition(for: item.id) : nil
+            let departure = model.clearTitleUrgency(item.id)
+            #expect((departure == nil) == expanded)
+            #expect(model.timelineDraft(for: item.id)?.isUrgent == false)
+            #expect(model.clearTitleUrgency(item.id) == nil)
+            await model.waitForQuickChanges(for: item.id)
+            #expect(model.item(for: item.id)?.isFollowed == true)
+            #expect(model.activeTimelineSections.first?.entries.first?.id == item.id)
+            #expect(model.updateFeedback == nil)
+            let owner = try #require(card ?? departure)
+            model.finishTimelineInteraction(owner)
+            #expect(model.activeTimelineSections.first?.entries.last?.id == item.id)
+            #expect(model.consumeUpdateFeedback()?.changedFields == ["优先级"])
+        }
+    }
+
+    @Test func failedTitleFlagClearRestoresTheBadgeWithoutNotice() async throws {
+        var item = makeHomeFilterItem(title: "回滚", completedAt: nil, status: .inProgress)
+        item.isUrgent = true
+        let model = makeInlineDetailHomeViewModel(repository: MockItemRepository(items: []))
+        model.items = [item]
+        let token = try #require(model.clearTitleUrgency(item.id))
+        #expect(model.timelineDraft(for: item.id)?.isUrgent == false)
+        await model.waitForQuickChanges(for: item.id)
+        model.finishTimelineInteraction(token)
+        #expect(model.timelineDraft(for: item.id)?.isUrgent == true)
+        #expect(model.operationErrorMessage != nil)
+        #expect(model.updateFeedback == nil)
     }
 
     @Test func quickChangesRejectCompletedTasksAndActiveEditor() async throws {

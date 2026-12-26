@@ -1,23 +1,25 @@
 import SwiftUI
 
-/// The title reserves its real slot while the swipe button draws the only ball.
+/// During flight the title measures its real badge and the tray draws it.
 extension EnvironmentValues {
+    @Entry var swipeFlagTarget: Binding<CGFloat?>?
     @Entry var swipeFollowTarget: Binding<CGFloat?>?
 }
 
-struct SwipeFollowSlot: View {
-    static let space = "task-swipe-content"
+struct SwipeTitleSlot: ViewModifier {
+    nonisolated static let space = "task-swipe-content"
     let target: Binding<CGFloat?>
+    let flag: Bool
     @Environment(\.layoutDirection) private var direction
 
-    var body: some View {
-        Color.clear
-            .frame(width: TaskSwipeMotion.ballDiameter, height: TaskSwipeMotion.ballDiameter)
+    func body(content: Content) -> some View {
+        let rtl = direction == .rightToLeft
+        return content.hidden()
             .onGeometryChange(for: CGFloat?.self) { proxy in
                 guard let row = proxy.bounds(of: .named(Self.space)) else { return nil }
                 return TaskSwipeMotion.landingX(
                     row: row, marker: CGRect(origin: .zero, size: proxy.size),
-                    rightToLeft: direction == .rightToLeft
+                    rightToLeft: rtl, flag: flag
                 )
             } action: { distance in
                 if let distance { target.wrappedValue = distance }
@@ -53,7 +55,36 @@ struct TaskSwipeJelly: ViewModifier, Animatable {
     }
 }
 
-struct TitleFollowArrival: ViewModifier, Animatable {
+struct TitleBadgeMotion: ViewModifier {
+    let active: Bool
+    let expanded: Bool
+    @Binding var keepsSlot: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let duration = reduceMotion ? 0.12 : TaskSwipeMotion.departureDuration
+        let arriving = expanded && active && !keepsSlot
+        content
+            .frame(width: TaskSwipeMotion.hit, height: TaskSwipeMotion.hit)
+            .modifier(TitleBadgeArrival(progress: arriving ? 0 : 1))
+            .animation(.linear(duration: reduceMotion ? 0.12 : 0.48), value: keepsSlot)
+            .modifier(TaskBadgeDeparture(progress: active || reduceMotion ? 0 : 1))
+            .opacity(reduceMotion && !active ? 0 : 1)
+            .animation(active ? .easeOut(duration: 0.12) : .linear(duration: duration), value: active)
+            .accessibilityHidden(true)
+            .task(id: active) {
+                if active {
+                    keepsSlot = true
+                    return
+                }
+                // Rollback or reactivation cancels the pending removal.
+                do { try await Task.sleep(for: .seconds(duration)) } catch { return }
+                keepsSlot = false
+            }
+    }
+}
+
+private struct TitleBadgeArrival: ViewModifier, Animatable {
     var progress: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -73,7 +104,7 @@ struct TitleFollowArrival: ViewModifier, Animatable {
     }
 }
 
-struct TaskFollowDeparture: ViewModifier, Animatable {
+struct TaskBadgeDeparture: ViewModifier, Animatable {
     var progress: CGFloat
 
     nonisolated var animatableData: CGFloat {

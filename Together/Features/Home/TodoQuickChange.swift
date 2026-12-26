@@ -44,6 +44,11 @@ enum TodoQuickChange {
 struct TodoQuickQueue {
     private(set) var changes: [TodoQuickChange] = []
 
+    var pendingUrgency: Bool? {
+        for case let .urgent(value) in changes.reversed() { return value }
+        return nil
+    }
+
     mutating func append(_ change: TodoQuickChange) {
         changes.append(change)
     }
@@ -54,5 +59,42 @@ struct TodoQuickQueue {
 
     func applying(to base: TaskDraft) -> TaskDraft {
         changes.reduce(into: base) { draft, change in change.apply(to: &draft) }
+    }
+}
+
+/// Keep only the row's placement fixed. All displayed and persisted values
+/// still come from the current item, including changes made in the editor.
+struct TodoTimelineHold {
+    struct Token: Equatable {
+        let taskID: UUID
+        private let id = UUID()
+
+        init(_ taskID: UUID) { self.taskID = taskID }
+    }
+
+    var token: Token
+    let placement: Item
+    var finished = false
+    var edits: Edits?
+
+    struct Edits {
+        let before: Item
+        var after: Item
+        var fields: Set<String> = []
+        var isSnooze = false
+
+        func feedback(calendar: Calendar) -> TaskUpdateFeedback? {
+            TaskUpdateFeedback(before: before, after: after, isSnooze: isSnooze,
+                               calendar: calendar, including: fields)
+        }
+    }
+
+    mutating func record(before: Item, after: Item, feedback: TaskUpdateFeedback) {
+        if edits == nil { edits = Edits(before: before, after: after) }
+        edits?.after = after
+        edits?.fields.formUnion(feedback.changedFields)
+        if feedback.changedFields.contains("日期") || feedback.changedFields.contains("时间") {
+            edits?.isSnooze = feedback.isSnooze
+        }
     }
 }

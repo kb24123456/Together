@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The island always uses the light sphere against its black host.
-/// Colors mirror MascotPalette without linking the extension to the Rive runtime.
+/// These flat fills match the app's MascotPalette without a renderer in the extension.
 struct TaskFollowMascotView: View {
     let colorScheme: ColorScheme
     var isMuted = false
@@ -10,15 +10,9 @@ struct TaskFollowMascotView: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(LinearGradient(
-                    colors: isMuted
-                        ? [Color.gray, Color.gray]
-                        : colorScheme == .dark
-                        ? [Color(white: 240.0 / 255), Color(white: 213.0 / 255)]
-                        : [Color(white: 16.0 / 255), Color(white: 3.0 / 255)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ))
+                .fill(isMuted ? Color.gray : colorScheme == .dark
+                      ? Color(red: 0.939, green: 0.939, blue: 0.942)
+                      : Color(red: 0.048, green: 0.048, blue: 0.054))
 
             TaskFollowMascotEyes()
                 .fill(colorScheme == .dark && !isMuted ? Color(white: 27.0 / 255) : .white)

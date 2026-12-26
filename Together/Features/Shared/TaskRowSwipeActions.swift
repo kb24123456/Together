@@ -48,6 +48,7 @@ struct TaskRowSwipeActions: ViewModifier {
     struct Attributes {
         let urgent: Bool
         let followed: Bool
+        let holdUrgentPosition: () -> (() -> Void)?
         let toggleUrgent: () -> Void
         let toggleFollow: () -> Void
     }
@@ -66,6 +67,8 @@ struct TaskRowSwipeActions: ViewModifier {
     @State private var nativeLeading = false
     @State private var drag: CGFloat?
     @State private var landing: CGFloat?
+    @State private var flagLanding: CGFloat?
+    @State private var releaseUrgency: (() -> Void)?
 
     private var mine: TaskSwipePresentation? {
         let current = presented.wrappedValue
@@ -121,9 +124,11 @@ struct TaskRowSwipeActions: ViewModifier {
         let leading = customLeading && mine?.leading == true
         let sign: CGFloat = direction == .rightToLeft ? -1 : 1
         let revealed = drag ?? (open && !leading ? TaskSwipeMotion.width : 0)
+        let flagActive = mine?.activation?.isFlag == true
+        let destination = flagActive ? flagLanding : landing
         let feedback = TaskSwipeMotion.Feedback(
             action: mine?.activation, followed: attributes?.followed == true,
-            hasTarget: landing != nil, reduced: reduceMotion
+            urgent: attributes?.urgent == true, hasTarget: destination != nil, reduced: reduceMotion
         )
         let flying = feedback == .flying
         let returning = flying || feedback == .shrinking
@@ -150,7 +155,8 @@ struct TaskRowSwipeActions: ViewModifier {
         }
         let row = content
             .environment(\.swipeFollowTarget, reservesSlot ? $landing : nil)
-            .coordinateSpace(name: SwipeFollowSlot.space)
+            .environment(\.swipeFlagTarget, flagActive ? $flagLanding : nil)
+            .coordinateSpace(name: SwipeTitleSlot.space)
             // SwiftUI mirrors layout offsets in RTL. The recognizer still reports physical deltas.
             .offset(x: returning ? 0 : shift)
             .animation(returning ? TaskSwipeMotion.returnAnimation(shrinking: feedback == .shrinking) : nil, value: returning)
@@ -167,7 +173,7 @@ struct TaskRowSwipeActions: ViewModifier {
             .overlay(alignment: Alignment(horizontal: .trailing, vertical: .taskTitleCenter)) {
                 if let attributes {
                     SwipeReveal(
-                        revealed: flying ? 0 : revealed, sign: sign, landing: flying ? landing : nil,
+                        revealed: flying ? 0 : revealed, sign: sign, landing: flying ? destination : nil,
                         attributes: attributes, activation: mine?.activation, activate: activate
                     )
                         .allowsHitTesting(open && !leading && drag == nil && canPan)
@@ -202,13 +208,13 @@ struct TaskRowSwipeActions: ViewModifier {
                 switch feedback {
                 case .idle: return
                 case .reduced: duration = 0.12
-                case .tap, .awaitingTarget: duration = 0.38
+                case .awaitingTarget: duration = 0.38
                 case .flying, .shrinking: duration = TaskSwipeMotion.totalDuration
                 }
                 do { try await Task.sleep(for: .seconds(duration)) } catch { return }
                 guard mine?.activation == action else { return }
                 if returning {
-                    // The ball has landed or shrunk away. Don't reveal it again on dismissal.
+                    // The badge has landed or shrunk away. Don't reveal it again on dismissal.
                     var transaction = Transaction()
                     transaction.disablesAnimations = true
                     withTransaction(transaction) { dismiss() }
@@ -219,6 +225,12 @@ struct TaskRowSwipeActions: ViewModifier {
             .onChange(of: attributes?.followed) { old, new in
                 if old == true && new == false && mine?.activation == .follow(true) { dismiss() }
             }
+            .onChange(of: attributes?.urgent) { _, urgent in
+                if case let .urgent(expected) = mine?.activation, urgent != expected { dismiss() }
+            }
+            .onChange(of: open) { _, shown in
+                if !shown { finishFlag() }
+            }
             .onChange(of: reservesSlot) { _, reserved in
                 if !reserved { landing = nil }
             }
@@ -228,7 +240,17 @@ struct TaskRowSwipeActions: ViewModifier {
             .onChange(of: attributes != nil) { _, available in
                 if !available && !leading { dismiss() }
             }
-            .onDisappear { dismiss() }
+            .onDisappear {
+                dismiss()
+                finishFlag()
+            }
+    }
+
+    private func finishFlag() {
+        flagLanding = nil
+        guard let releaseUrgency else { return }
+        self.releaseUrgency = nil
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) { releaseUrgency() }
     }
 
     private func dismiss() {
@@ -244,7 +266,9 @@ struct TaskRowSwipeActions: ViewModifier {
         presented.wrappedValue = current
         switch action {
         case .follow: attributes.toggleFollow()
-        case .urgent: attributes.toggleUrgent()
+        case .urgent:
+            releaseUrgency = attributes.holdUrgentPosition()
+            attributes.toggleUrgent()
         }
     }
 }
@@ -300,7 +324,6 @@ private struct SwipeAttributes: View {
     let landing: CGFloat?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var blink: UInt = 0
-    @State private var wave: UInt = 0
 
     private var followed: Bool {
         if case let .follow(value) = activation { return value }
@@ -314,7 +337,8 @@ private struct SwipeAttributes: View {
 
     var body: some View {
         let shrinking = activation == .follow(false) && !reduceMotion
-        let returning = landing != nil || shrinking
+        let flagActive = activation?.isFlag == true
+        let ballLanding = flagActive ? nil : landing
         let ball = TaskSwipeMotion.Reveal(travel: travel, flag: false, reduced: reduceMotion)
         let flag = TaskSwipeMotion.Reveal(travel: travel, flag: true, reduced: reduceMotion)
         HStack(spacing: TaskSwipeMotion.gap) {
@@ -329,13 +353,15 @@ private struct SwipeAttributes: View {
                     .animation(.easeOut(duration: 0.09), value: followed)
                     .modifier(TaskSwipeJelly(sign: sign, elapsed: blink == 0 || shrinking ? 0 : TaskSwipeMotion.totalDuration))
                     .animation(.linear(duration: TaskSwipeMotion.totalDuration), value: blink)
-                    .modifier(TaskFollowDeparture(progress: shrinking ? 1 : 0))
+                    .modifier(TaskBadgeDeparture(progress: shrinking ? 1 : 0))
                     .animation(shrinking ? .linear(duration: TaskSwipeMotion.departureDuration) : nil, value: shrinking)
                     .scaleEffect(ball.scale)
                     .opacity(ball.opacity)
                     .offset(x: ball.offset)
-                    .offset(x: sign * (landing ?? 0))
-                    .animation(landing == nil ? nil : TaskSwipeMotion.flightAnimation, value: landing != nil)
+                    .offset(x: sign * (ballLanding ?? 0))
+                    .animation(ballLanding == nil ? nil : TaskSwipeMotion.flightAnimation, value: ballLanding != nil)
+                    .opacity(flagActive && !reduceMotion ? 0 : 1)
+                    .animation(.easeOut(duration: 0.10), value: flagActive)
                     .frame(width: TaskSwipeMotion.hit, height: TaskSwipeMotion.hit)
                     .contentShape(Rectangle())
             }
@@ -343,33 +369,61 @@ private struct SwipeAttributes: View {
             .accessibilityIdentifier("together.swipe.follow")
 
             Button {
-                if !reduceMotion { wave &+= 1 }
                 activate(.urgent(!attributes.urgent))
             } label: {
-                KeyframeAnimator(initialValue: 0.0, trigger: wave) { angle in
-                    (urgent && wave == 0 && activation != .urgent(true) ? TaskSwipeImages.clearUrgent : TaskSwipeImages.setUrgent)
-                        .resizable()
-                        .frame(width: TaskSwipeMotion.flagCanvas, height: TaskSwipeMotion.flagCanvas)
-                        .foregroundStyle(urgent ? AppTheme.colors.coral : Color.secondary)
-                        .rotationEffect(.degrees(reduceMotion ? 0 : angle), anchor: UnitPoint(x: 0.2, y: 0.88))
-                } keyframes: { _ in
-                    CubicKeyframe(-12, duration: 0.10)
-                    CubicKeyframe(6, duration: 0.12)
-                    CubicKeyframe(0, duration: 0.16)
-                }
-                .animation(.easeOut(duration: 0.12), value: urgent)
-                .scaleEffect(flag.scale)
-                .opacity(flag.opacity)
-                .offset(x: returning ? TaskSwipeMotion.width : 0)
-                .animation(returning ? TaskSwipeMotion.returnAnimation(shrinking: shrinking) : nil, value: returning)
-                .frame(width: TaskSwipeMotion.hit, height: TaskSwipeMotion.hit)
-                .contentShape(Rectangle())
+                SwipeFlag(
+                    urgent: urgent, active: flagActive && !reduceMotion, reveal: flag,
+                    landing: flagActive ? landing : nil, sign: sign,
+                    exiting: !flagActive && (landing != nil || shrinking), unfollowing: shrinking
+                )
             }
             .accessibilityLabel(urgent ? "取消紧急" : "设为紧急")
             .accessibilityIdentifier("together.swipe.urgent")
         }
         .buttonStyle(TaskRowTapStyle())
         .frame(width: TaskSwipeMotion.width)
+    }
+}
+
+private struct SwipeFlag: View {
+    let urgent: Bool
+    let active: Bool
+    let reveal: TaskSwipeMotion.Reveal
+    let landing: CGFloat?
+    let sign: CGFloat
+    let exiting: Bool
+    let unfollowing: Bool
+
+    var body: some View {
+        let shrinking = active && !urgent
+        let flying = landing != nil
+        let canvas = TaskSwipeMotion.flagCanvas
+        // Blend the line drawing into the exact title glyph before landing.
+        ZStack {
+            (urgent && !active ? TaskSwipeImages.clearUrgent : TaskSwipeImages.setUrgent)
+                .resizable()
+                .frame(width: canvas, height: canvas)
+                .opacity(flying ? 0 : 1)
+            Image(systemName: "flag.fill")
+                .font(AppTheme.typography.sized(15, weight: .semibold))
+                .scaleEffect(flying ? 1 : 1.45)
+                .opacity(flying ? 1 : 0)
+        }
+        .foregroundStyle(urgent || shrinking ? AppTheme.colors.coral : Color.secondary)
+        .animation(.easeOut(duration: 0.10), value: urgent)
+        .animation(flying ? .easeInOut(duration: 0.24).delay(0.16) : nil, value: flying)
+        .modifier(TaskSwipeJelly(sign: sign, elapsed: flying ? TaskSwipeMotion.totalDuration : 0))
+        .animation(flying ? .linear(duration: TaskSwipeMotion.totalDuration) : nil, value: flying)
+        .modifier(TaskBadgeDeparture(progress: shrinking ? 1 : 0))
+        .animation(shrinking ? .linear(duration: TaskSwipeMotion.departureDuration) : nil, value: shrinking)
+        .scaleEffect(reveal.scale)
+        .opacity(reveal.opacity)
+        .offset(x: sign * (landing ?? 0))
+        .animation(flying ? TaskSwipeMotion.flightAnimation : nil, value: flying)
+        .offset(x: exiting ? TaskSwipeMotion.width : 0)
+        .animation(exiting ? TaskSwipeMotion.returnAnimation(shrinking: unfollowing) : nil, value: exiting)
+        .frame(width: TaskSwipeMotion.hit, height: TaskSwipeMotion.hit)
+        .contentShape(Rectangle())
     }
 }
 

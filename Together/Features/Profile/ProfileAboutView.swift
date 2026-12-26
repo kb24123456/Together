@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 「关于一二」子页面：隐私政��、用户协议、意见反馈、版本号
+/// 版本信息、品牌小球和帮助入口。
 struct ProfileAboutView: View {
     let appVersion: String
 
@@ -9,9 +9,19 @@ struct ProfileAboutView: View {
             VStack(alignment: .leading, spacing: AppTheme.spacing.lg) {
                 // App 标识
                 VStack(spacing: AppTheme.spacing.sm) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(AppTheme.typography.sized(52))
-                        .foregroundStyle(AppTheme.colors.selectionTint)
+                    NavigationLink {
+                        MascotTheatreView()
+                    } label: {
+                        Image("MascotHappy")
+                            .renderingMode(.original)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 92, height: 92)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    // The labelled row below provides the same destination to VoiceOver.
+                    .accessibilityHidden(true)
 
                     Text("一二")
                         .font(AppTheme.typography.sized(20, weight: .bold))
@@ -27,6 +37,12 @@ struct ProfileAboutView: View {
 
                 // 链接列表
                 ProfileSettingsGroupCard(title: "") {
+                    NavigationLink(destination: MascotTheatreView()) {
+                        ProfileSettingsRow(title: "小球剧场", value: "", showsChevron: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("together.about.theatre")
+
                     NavigationLink(destination: ProfileFeedbackView()) {
                         ProfileSettingsRow(
                             title: "意见反馈",

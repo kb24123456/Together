@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// Follow tap only. The padded 44pt tile stays centered through the handoff.
+// Follow and urgency taps. The padded 44pt tile stays centered through the handoff.
 [[ stitchable ]] float2 taskSwipeJelly(float2 position, float elapsed, float direction) {
     float2 p = position - 22.0;
     float press = sin(3.14159265 * smoothstep(0.0, 0.155, elapsed));

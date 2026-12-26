@@ -2,10 +2,9 @@ import SwiftUI
 import UIKit
 
 /// A temporary pose inside the one moving artwork. Its eyes share the tab icon's
-/// exact projection, even while Rive is loading or the home list becomes overdue.
+/// exact projection, even while the first Metal frame is loading or the home list becomes overdue.
 final class MascotLaunchFace: UIView {
     private let eyes = CAShapeLayer()
-    override class var layerClass: AnyClass { CAGradientLayer.self }
 
     init(frame: CGRect, isDark: Bool) {
         super.init(frame: frame)
@@ -13,9 +12,6 @@ final class MascotLaunchFace: UIView {
         accessibilityElementsHidden = true
         layer.cornerRadius = bounds.width / 2
         layer.masksToBounds = true
-        let gradient = layer as! CAGradientLayer
-        gradient.startPoint = .zero
-        gradient.endPoint = CGPoint(x: 1, y: 1)
         eyes.frame = bounds
         eyes.path = TaskFollowMascotEyes().path(in: bounds).cgPath
         layer.addSublayer(eyes)
@@ -25,11 +21,10 @@ final class MascotLaunchFace: UIView {
     required init?(coder: NSCoder) { nil }
 
     func configure(isDark: Bool) {
-        func gray(_ value: CGFloat) -> CGColor { UIColor(white: value / 255, alpha: 1).cgColor }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        (layer as! CAGradientLayer).colors = isDark ? [gray(240), gray(213)] : [gray(16), gray(3)]
-        eyes.fillColor = isDark ? gray(27) : gray(255)
+        backgroundColor = MascotPalette.body(dark: isDark)
+        eyes.fillColor = MascotPalette.eyes(dark: isDark).cgColor
         CATransaction.commit()
     }
 

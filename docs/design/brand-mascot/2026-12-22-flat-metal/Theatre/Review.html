@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>小小奇遇 · OneTwo</title>
+<style>
+*{box-sizing:border-box}
+:root{font:15px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;--bg:#fff;--fg:#111115;--muted:#727277;--tint:#efeff1;--accent:#fa573e;color-scheme:light}
+:root.dark{--bg:#151517;--fg:#f4f4f6;--muted:#aeafb4;--tint:#29292d;--accent:#ff7862;color-scheme:dark}
+body{margin:0;color:var(--fg);background:var(--bg);min-height:100svh;display:grid;place-items:center}
+main{width:min(100%,1020px);padding:28px 34px 42px}
+header,.row,.controls,button,.transport,.tools{display:flex;align-items:center}
+header,.row,.transport{justify-content:space-between;gap:8px}
+header{margin-bottom:24px}
+body,button{letter-spacing:.01em}
+button,input{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button{justify-content:center;border:0;background:none;font-weight:550;gap:6px;padding:0;min-height:42px;min-width:42px;border-radius:16px}
+button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+button:hover{background:var(--tint)}
+button:disabled{opacity:.38;cursor:default}
+svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linejoin:round;stroke-linecap:round}
+.brand{display:flex;align-items:center;gap:14px}
+.brand b{font:800 24px ui-rounded,"SF Pro Rounded",system-ui;letter-spacing:-.06em}
+.brand span{font-weight:600;font-size:17px}
+.tools{gap:4px;font-size:13px}
+.tools button{padding:0 10px}
+.grid{display:grid;grid-template-columns:1.32fr 1fr;align-items:center;gap:64px}
+.viewer{min-width:0}
+#stage{width:100%;height:min(475px,56vh);border-radius:0;position:relative;overflow:hidden}
+#stage:hover{background:none}
+#stage video,#cover{position:absolute;width:min(100%,475px,56vh);height:auto;max-height:100%;object-fit:contain}
+#stage.duet video{width:100%;border-radius:14px}
+#stage[data-size="40"] video,#stage[data-size="40"] #cover{width:56px;border-radius:0}
+#stage[data-size="30"] video,#stage[data-size="30"] #cover{width:42px;border-radius:0}
+#stage.duet[data-size="40"] video{width:112px}
+#stage.duet[data-size="30"] video{width:84px}
+[hidden]{display:none!important}
+input[type=range]{display:block;margin:0;width:100%;height:32px;accent-color:var(--fg)}
+.transport{margin-bottom:5px}
+#play{width:46px;height:46px;border-radius:50%;background:var(--fg);color:var(--bg);margin-right:4px}
+#play svg{width:22px;height:22px}
+#time{font:500 12px ui-monospace,monospace;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+#speed,#loop{padding:0 9px;font-size:13px}
+#loop[aria-pressed=true]{color:var(--accent)}
+.options{display:flex;justify-content:center;align-items:center;gap:3px;margin-top:14px}
+.options button{padding:0 14px;min-height:35px;font-size:13px;color:var(--muted)}
+.options button[aria-pressed=true]{background:var(--tint);color:var(--fg)}
+#tag{font:650 13px ui-rounded,system-ui;letter-spacing:.135em;color:var(--accent)}
+h1{margin:6px 0 4px;font-size:clamp(26px,3.5vw,38px);line-height:1.25;letter-spacing:-.04em}
+p{margin:8px 0 10px;color:var(--muted);font-size:15px;line-height:1.65;min-height:3.3em}
+#chapters{display:grid;grid-template-columns:repeat(4,1fr);gap:9px 4px;margin:6px 0 22px}
+#chapters button{flex-direction:column;gap:3px;padding:8px 1px 11px;font-size:13px;border-radius:15px;white-space:nowrap}
+#chapters img{width:min(100%,72px);aspect-ratio:1}
+#chapters button[aria-current=true]{background:var(--tint)}
+#chapters button[aria-current=true] span{font-weight:700}
+.divider{height:1px;background:var(--tint);margin-bottom:14px}
+#mirror{width:100%;justify-content:flex-start;gap:15px;min-height:66px;padding:4px 10px 4px 0;text-align:left;font-size:16px}
+#mirror img{width:100px;border:1px solid var(--tint);border-radius:10px}
+#mirror small{font-size:11px;color:var(--muted);display:block;margin-top:4px;font-weight:450}
+#mirror svg{margin-left:auto}
+#mirror[aria-current=true]{color:var(--accent)}
+@media(max-width:870px){.grid{gap:24px;grid-template-columns:1.1fr 1fr}main{padding:18px 20px 30px}.transport{gap:3px}.controls button{min-width:35px}#loop,#speed{padding:0 6px}}
+@media(max-width:735px){
+body{display:block}main{width:min(100%,555px);margin:auto;padding-top:max(10px,env(safe-area-inset-top));padding-bottom:max(20px,env(safe-area-inset-bottom))}
+header{margin-bottom:5px}.brand{gap:10px}.brand b{font-size:22px}.brand span{font-size:15px}
+.grid{grid-template-columns:1fr;gap:16px}
+#stage{height:clamp(216px,100svh - 578px,min(40svh,86vw))}#stage video,#cover{width:clamp(216px,100svh - 578px,min(40svh,86vw))}
+#stage.duet video{width:100%}
+.tools{gap:0}.tools button{padding:0 5px;min-width:42px}.tools button span{display:none}
+.notes{display:flex;align-items:baseline;gap:10px}h1{font-size:22px;margin:0}#tag{font-size:12px}
+p{min-height:1.55em;margin:4px 0 5px;font-size:13px}#chapters{gap:4px;margin-bottom:12px}#chapters img{width:min(94%,60px)}
+.options{margin-top:3px}#time{font-size:11px}.controls button{min-width:36px}#play{width:42px;height:42px}
+}
+@media(max-width:375px){main{padding-left:14px;padding-right:14px}#loop span{display:none}.controls button{min-width:32px}#time{font-size:10px}#chapters button{font-size:12px}}
+</style>
+<main>
+<header>
+  <div class="brand"><b>OneTwo</b><span>小小奇遇</span></div>
+  <div class="tools"><button id="sound"></button><button id="theme"></button></div>
+</header>
+<div class="grid">
+<section class="viewer" aria-label="放映">
+  <button id="stage" aria-label="播放短片">
+    <video hidden playsinline preload="auto" src="OneTwo.mp4"></video>
+    <video hidden playsinline preload="auto" src="OneTwo-dark.mp4"></video>
+    <video hidden playsinline preload="auto" src="OneTwo-mirror.mp4"></video>
+    <img id="cover" alt="" src="poster.png">
+  </button>
+  <input type="range" id="seek" aria-label="按帧定位" min="0" max="989" value="0" step="1">
+  <div class="transport">
+    <div class="controls">
+      <button id="play" aria-keyshortcuts="Space"></button>
+      <button id="prev" aria-label="上一帧" title="上一帧（←）"><svg viewBox="0 0 24 24"><path d="M5 5v14M19 5 9 12l10 7z"/></svg></button>
+      <button id="next" aria-label="下一帧" title="下一帧（→）"><svg viewBox="0 0 24 24"><path d="M19 5v14M5 5l10 7-10 7z"/></svg></button>
+    </div>
+    <output id="time" for="seek">0:00 / 0:33</output>
+    <div class="controls">
+      <button id="speed" title="切换原速和半速">1×</button>
+      <button id="loop" aria-label="单段循环" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M15 2l4 4-4 4M19 6H8a5 5 0 0 0-5 5M9 22l-4-4 4-4M5 18h11a5 5 0 0 0 5-5"/></svg><span>单段</span></button>
+    </div>
+  </div>
+  <div class="options" aria-label="小球尺寸">
+    <button data-size="big" aria-pressed="true">放大</button>
+    <button data-size="40" aria-pressed="false">首页 40pt</button>
+    <button data-size="30" aria-pressed="false">编辑 30pt</button>
+  </div>
+</section>
+<section aria-label="选段">
+  <div class="notes"><div id="tag"></div><h1 id="name"></h1></div>
+  <p id="line"></p>
+  <nav id="chapters" aria-label="从这里开始"></nav>
+  <div class="divider"></div>
+  <button id="mirror"><img src="mirror.png" alt=""><div>镜子慢了半拍<small>特别篇 · 12.8 秒</small></div><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+</section>
+</div>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const clips = [...document.querySelectorAll('video')]
+const entries = [
+  ['叩叩',0,76,'有人在屏幕里面敲了两下。'],
+  ['漏了一拍',114,162,'节拍还在，右耳的声音去哪了？'],
+  ['纸飞机',258,344,'这趟航班的目的地有点特别。'],
+  ['躲雨',384,449,'雨好像停了。真的停了吗？'],
+  ['开花',498,576,'头顶上，似乎有什么在动。'],
+  ['阿嚏',606,707,'先别动，有位客人想歇歇脚。'],
+  ['藏心',738,805,'有件小礼物，得等它鼓起勇气。'],
+  ['回礼',846,968,'那颗被抱过的星星又来了。'],
+  ['镜子慢了半拍',0,358,'它俩约好，谁先笑谁就输了。']
+]
+const thumbs = __THUMBS__
+const covers = [$('cover').src,'poster-dark.png']
+const reduce = matchMedia('(prefers-reduced-motion: reduce)')
+const icons = {
+ play:'<path fill="currentColor" d="m7 4 12 8-12 8z"/>',
+ pause:'<path stroke-width="4" d="M8 5v14M16 5v14"/>',
+ audio:'<path d="M11 4 5 9H2v6h3l6 5zM15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14"/>',
+ mute:'<path d="M11 4 5 9H2v6h3l6 5zM16 9l6 6M22 9l-6 6"/>',
+ moon:'<path d="M21 13A9 9 0 1 1 11 3a8 8 0 0 0 10 10z"/>',
+ sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>'
+}
+let dark = matchMedia('(prefers-color-scheme: dark)').matches
+let video = clips[Number(dark)], fresh = true, muted = false, rate = 1
+let current = -1, repeat = -1, clock = 0
+const buttons = entries.slice(0,8).map(([name],i) => {
+  const button = document.createElement('button')
+  button.innerHTML = '<img alt=""><span>'+name+'</span>'
+  button.onclick = () => select(i)
+  $('chapters').append(button)
+  return button
+})
+$('mirror').onclick = () => select(8)
+buttons.push($('mirror'))
+
+function icon(id,key,title,show = true) {
+  const el = $(id)
+  el.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24">'+icons[key]+'</svg>'+(show?'<span>'+title+'</span>':'')
+  el.setAttribute('aria-label',title)
+  el.title = title
+}
+function mode() {
+  document.documentElement.classList.toggle('dark',dark)
+  icon('theme',dark?'sun':'moon',dark?'浅色':'深色')
+  icon('sound',muted?'mute':'audio',muted?'开声音':'静音')
+  clips.forEach(v=>{v.hidden=v!==video || fresh; v.muted=muted; v.playbackRate=rate})
+  $('stage').classList.toggle('duet',isMirror())
+  $('cover').hidden=!fresh
+  if (fresh) $('cover').src=covers[Number(dark)]
+  buttons.slice(0,8).forEach((b,i)=>{b.children[0].src=thumbs[Number(dark)][i]})
+  $('seek').max=total()-1
+  $('speed').textContent=rate===1?'1×':'0.5×'
+  $('loop').setAttribute('aria-pressed',repeat>=0)
+}
+const isMirror = () => video===clips[2]
+const total = () => isMirror()?384:990
+const position = () => Math.min(total()-1, Math.floor(video.currentTime*30+.0001))
+const part = n => isMirror()?8:entries.slice(0,8).findLastIndex(c=>c[1]<=n)
+const stamp = n => '0:'+String(Math.floor(n/30)).padStart(2,'0')
+function show(n) {
+  const i=part(n)
+  if (current!==i) {
+    current=i
+    buttons.forEach((b,j)=>b.setAttribute('aria-current',i===j))
+    $('tag').textContent=isMirror()?'特别篇':'0'+(i+1)+' / 08'
+    $('name').textContent=entries[i][0]
+    $('line').textContent=entries[i][3]
+  }
+  $('seek').value=n
+  $('seek').setAttribute('aria-valuetext','第 '+(n+1)+' 帧')
+  const end=isMirror()?'0:12.8':'0:33'
+  $('time').textContent=(video.ended||n===total()-1?end:stamp(n))+' / '+end
+  $('prev').disabled=n<=0
+  $('next').disabled=n>=total()-1
+}
+function spin() {
+  cancelAnimationFrame(clock)
+  if (!video.paused && repeat>=0 && repeat<7 && position()>=entries[repeat+1][1]) jump(entries[repeat][1])
+  show(position())
+  if (!video.paused) clock=requestAnimationFrame(spin)
+}
+function state() {
+  const paused=video.paused
+  icon('play',paused?'play':'pause',paused?'播放':'暂停',false)
+  $('stage').setAttribute('aria-label',paused?'播放短片':'暂停短片')
+  spin()
+}
+function jump(n) {
+  const frame=Math.max(0,Math.min(total()-1,n))
+  if (fresh) {fresh=false; mode()}
+  video.currentTime=(frame+.05)/30
+  show(frame)
+}
+function run() {
+  if (fresh || video.ended || position()===total()-1) jump(repeat>=0?entries[repeat][1]:0)
+  const chosen=video
+  chosen.play().then(()=>{if(chosen===video) state()}).catch(e=>{
+    if (e.name!=='AbortError' && chosen===video) {
+      state()
+      $('line').textContent='无法播放，请再次点按播放，或直接打开本地 MP4。'
+    }
+  })
+}
+function toggle() { if(video.paused) run(); else video.pause() }
+function select(i) {
+  video.pause()
+  video=i===8?clips[2]:clips[Number(dark)]
+  if(repeat>=0) repeat=i
+  fresh=false
+  mode()
+  jump(entries[i][reduce.matches?2:1])
+  state()
+  if(!reduce.matches) run()
+}
+function examine(frame) {
+  video.pause()
+  jump(frame)
+  if(repeat>=0) repeat=current
+}
+for(const v of clips) {
+  v.onpause=()=>{ if(v===video) state() }
+  v.onplay=()=>{ if(v===video) state() }
+  v.onended=()=>{
+    if(v!==video) return
+    if(repeat>=0) {jump(entries[repeat][1]); run()} else state()
+  }
+  v.onseeked=()=>{if(v===video && v.paused) show(position())}
+}
+$('theme').onclick=()=>{
+  const resume=!video.paused, frame=position()
+  dark=!dark
+  if (!isMirror()) {
+    video.pause()
+    video=clips[Number(dark)]
+    if(!fresh) jump(frame)
+  }
+  mode()
+  state()
+  if(resume && !isMirror()) run()
+}
+$('sound').onclick=()=>{muted=!muted; mode()}
+$('speed').onclick=()=>{rate=rate===1 ? .5 : 1; mode()}
+$('loop').onclick=()=>{repeat=repeat>=0?-1:current; mode()}
+$('stage').onclick=$('play').onclick=toggle
+$('seek').oninput=e=>examine(Number(e.target.value))
+$('prev').onclick=()=>examine(position()-1)
+$('next').onclick=()=>examine(position()+1)
+const sizes=[...document.querySelectorAll('.options button')]
+sizes.forEach(b=>{b.onclick=()=>{
+  $('stage').dataset.size=b.dataset.size
+  sizes.forEach(x=>x.setAttribute('aria-pressed',b===x))
+}})
+document.addEventListener('keydown',e=>{
+  if (e.ctrlKey || e.altKey || e.metaKey) return
+  if(e.code==='Space' && !e.target.closest('button')) {e.preventDefault();toggle()}
+  if(['ArrowLeft','ArrowRight'].includes(e.code)) {
+    e.preventDefault()
+    examine(position()+(e.code==='ArrowLeft'?-1:1))
+  }
+})
+document.addEventListener('visibilitychange',()=>{if(document.hidden) video.pause()})
+reduce.addEventListener('change',()=>{if(reduce.matches) video.pause()})
+mode()
+state()
+</script>
+</html>
