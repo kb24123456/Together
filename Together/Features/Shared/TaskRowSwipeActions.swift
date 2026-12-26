@@ -16,22 +16,22 @@ struct TaskRowTapStyle: PrimitiveButtonStyle {
 }
 
 struct TaskSwipeContainer: ViewModifier {
-    @State private var presented: TaskSwipePresentation?
+    @State private var selection = TaskSwipeSelection()
     @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         container(content)
-            .environment(\.taskSwipe, $presented)
+            .environment(\.taskSwipe, selection)
             .onScrollPhaseChange { _, phase in
-                if phase == .interacting { presented = nil }
+                if phase == .interacting { selection.set(nil) }
             }
             .simultaneousGesture(TapGesture().onEnded {
-                if presented?.activation == nil { presented = nil }
-            }, isEnabled: presented != nil)
+                selection.dismissOnTap()
+            }, isEnabled: selection.isPresented)
             .onChange(of: scenePhase) { _, phase in
-                if phase != .active { presented = nil }
+                if phase != .active { selection.set(nil) }
             }
-            .onDisappear { presented = nil }
+            .onDisappear { selection.set(nil) }
     }
 
     @ViewBuilder private func container(_ content: Content) -> some View {
@@ -41,7 +41,7 @@ struct TaskSwipeContainer: ViewModifier {
 }
 
 private extension EnvironmentValues {
-    @Entry var taskSwipe: Binding<TaskSwipePresentation?> = .constant(nil)
+    @Entry var taskSwipe: TaskSwipeSelection?
 }
 
 struct TaskRowSwipeActions: ViewModifier {
@@ -61,9 +61,11 @@ struct TaskRowSwipeActions: ViewModifier {
     let onSnooze: () -> Void
     let onDelete: () -> Void
     var attributes: Attributes?
+    // Fixed for the lifetime of a row, unlike transient attribute availability.
+    var leadingOnly = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
-    @Environment(\.taskSwipe) private var presented
+    @Environment(\.taskSwipe) private var selection
     @State private var nativeLeading = false
     @State private var drag: CGFloat?
     @State private var landing: CGFloat?
@@ -71,15 +73,19 @@ struct TaskRowSwipeActions: ViewModifier {
     @State private var releaseUrgency: (() -> Void)?
 
     private var mine: TaskSwipePresentation? {
-        let current = presented.wrappedValue
-        return current?.id == id ? current : nil
+        selection?[id]
     }
-
-    private var canPan: Bool { isEnabled && !nativeLeading && mine?.activation == nil }
 
     func body(content: Content) -> some View {
         if #available(iOS 27, *) {
-            track(content, customLeading: false)
+            if leadingOnly {
+                content.contentShape(Rectangle())
+                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                        if isEnabled { leadingButtons }
+                    }
+            } else {
+                track(content, customLeading: false)
+            }
         } else {
             track(content, customLeading: true)
         }
@@ -92,13 +98,13 @@ struct TaskRowSwipeActions: ViewModifier {
             row.contentShape(Rectangle())
                 .gesture(pan)
                 .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                    if isEnabled && !pan.open && (!nativeLeading || presented.wrappedValue == nil) {
+                    if isEnabled && !pan.open && (!nativeLeading || selection?.isPresented != true) {
                         leadingButtons
                     }
                 } onPresentationChanged: { shown in
                     guard !shown || (mine == nil && drag == nil) else { return }
                     nativeLeading = shown
-                    if shown { presented.wrappedValue = nil }
+                    if shown { selection?.set(nil) }
                 }
         } else {
             row
@@ -120,20 +126,22 @@ struct TaskRowSwipeActions: ViewModifier {
     }
 
     private func track(_ content: Content, customLeading: Bool) -> some View {
-        let open = mine != nil
-        let leading = customLeading && mine?.leading == true
+        let presentation = mine
+        let canPan = isEnabled && !nativeLeading && presentation?.activation == nil
+        let open = presentation != nil
+        let leading = customLeading && presentation?.leading == true
         let sign: CGFloat = direction == .rightToLeft ? -1 : 1
         let revealed = drag ?? (open && !leading ? TaskSwipeMotion.width : 0)
-        let flagActive = mine?.activation?.isFlag == true
+        let flagActive = presentation?.activation?.isFlag == true
         let destination = flagActive ? flagLanding : landing
         let feedback = TaskSwipeMotion.Feedback(
-            action: mine?.activation, followed: attributes?.followed == true,
+            action: presentation?.activation, followed: attributes?.followed == true,
             urgent: attributes?.urgent == true, hasTarget: destination != nil, reduced: reduceMotion
         )
         let flying = feedback == .flying
         let returning = flying || feedback == .shrinking
         let reservesSlot = TaskSwipeMotion.reservesTitleSlot(
-            action: mine?.activation, followed: attributes?.followed == true, travel: revealed, reduced: reduceMotion
+            action: presentation?.activation, followed: attributes?.followed == true, travel: revealed, reduced: reduceMotion
         )
         let shift: CGFloat = leading && open ? (canDelete ? 108 : 56) : -revealed
         func pan(enabled: Bool) -> TaskRowPan {
@@ -142,11 +150,11 @@ struct TaskRowSwipeActions: ViewModifier {
                 open: open, trailing: attributes != nil, customLeading: customLeading,
                 sign: sign, leading: leading, drag: $drag,
                 begin: {
-                    if !open { presented.wrappedValue = nil }
+                    if !open { selection?.set(nil) }
                 },
                 settle: { edge in
                     if let edge {
-                        presented.wrappedValue = .init(id: id, leading: edge == .leading)
+                        selection?.set(.init(id: id, leading: edge == .leading))
                     } else {
                         dismiss()
                     }
@@ -174,10 +182,10 @@ struct TaskRowSwipeActions: ViewModifier {
                 if let attributes {
                     SwipeReveal(
                         revealed: flying ? 0 : revealed, sign: sign, landing: flying ? destination : nil,
-                        attributes: attributes, activation: mine?.activation, activate: activate
+                        attributes: attributes, activation: presentation?.activation, activate: activate
                     )
                         .allowsHitTesting(open && !leading && drag == nil && canPan)
-                        .accessibilityHidden(!open || leading || mine?.activation != nil)
+                        .accessibilityHidden(!open || leading || presentation?.activation != nil)
                 }
             }
             .overlay(alignment: .leading) {
@@ -256,14 +264,14 @@ struct TaskRowSwipeActions: ViewModifier {
     private func dismiss() {
         drag = nil
         landing = nil
-        if mine != nil { presented.wrappedValue = nil }
+        if mine != nil { selection?.set(nil) }
     }
 
     private func activate(_ action: TaskSwipePresentation.Activation) {
         guard isEnabled, let attributes else { return }
         var current = mine ?? TaskSwipePresentation(id: id)
         guard current.activate(action) else { return }
-        presented.wrappedValue = current
+        selection?.set(current)
         switch action {
         case .follow: attributes.toggleFollow()
         case .urgent:

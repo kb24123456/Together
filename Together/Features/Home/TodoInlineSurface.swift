@@ -24,7 +24,7 @@ enum TodoInlineLayout {
 
 struct TodoInlineSurface: ViewModifier {
     let expanded: Bool
-    let taskID: UUID
+    let route: TaskDetailRoute
     let transition: Namespace.ID
 
     @Environment(\.colorScheme) private var scheme
@@ -47,26 +47,31 @@ struct TodoInlineSurface: ViewModifier {
         let strong = reduceTransparency || contrast == .increased
         content
             .background {
-                Self.outline.fill(AppTheme.colors.surface)
-                    .overlay {
-                        Self.outline.strokeBorder(AppTheme.colors.title.opacity(strong ? 0.44 : 0.10),
-                                                  lineWidth: strong ? 1 : 1 / displayScale)
-                    }
-                    .opacity(expanded ? 1 : 0)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                if expanded {
+                    Self.outline.fill(AppTheme.colors.surface)
+                        .overlay {
+                            Self.outline.strokeBorder(AppTheme.colors.title.opacity(strong ? 0.44 : 0.10),
+                                                      lineWidth: strong ? 1 : 1 / displayScale)
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                }
             }
-            .matchedTransitionSource(id: TaskDetailRoute.todo(taskID), in: transition) {
+            .matchedTransitionSource(id: route, in: transition) {
                 $0.clipShape(RoundedRectangle(cornerRadius: expanded ? TodoInlineLayout.cornerRadius : 0,
                                              style: .continuous))
             }
             // The Zoom source clips any shadow inside it.
             .background {
-                if !strong {
+                // The disclosure transaction keeps the outgoing decoration
+                // through the fade. Resting compact rows have no blur group.
+                if expanded && !strong {
                     Self.outerShadow
-                        .opacity(expanded ? (scheme == .dark ? 0.22 : 0.065) : 0)
+                        .opacity(scheme == .dark ? 0.22 : 0.065)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
+                        .transition(.opacity)
                 }
             }
     }

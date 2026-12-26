@@ -247,7 +247,8 @@ struct HomeRootContent: View {
                 invalidateUpdateAttention()
             }
         }
-        .onChange(of: displayedRootSurface) { _, _ in
+        .onChange(of: displayedRootSurface) { previous, _ in
+            if previous == .routines { appContext.routinesViewModel.releaseCard(showFeedback: false) }
             screenshotPeek = nil
             isCompletionMenuPresented = false
             appContext.homeViewModel.cancelBatchSelection()
@@ -555,7 +556,7 @@ struct HomeRootContent: View {
         guard didPrepare else { return }
         let presentation = TaskDetailPresentation(route: route)
         appContext.homeViewModel.invalidateUpdateFeedback(preservingEditsFor: route.id)
-        appContext.routinesViewModel.invalidateUpdateFeedback()
+        appContext.routinesViewModel.invalidateUpdateFeedback(preservingCard: true)
         mascotSession.beginEditing(id: presentation.id)
         activeTaskDetailPresentation = presentation
         HomeInteractionFeedback.soft()

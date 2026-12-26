@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import Observation
 
 /// Positive travel reveals the attributes on the trailing edge.
 nonisolated enum TaskSwipeMotion {
@@ -49,6 +50,34 @@ nonisolated struct TaskSwipePresentation: Equatable {
         guard !leading, activation == nil else { return false }
         activation = action
         return true
+    }
+}
+
+/// The container observes whether a tray is open. Rows observe just their
+/// own ID, including when a second row takes over during a reverse drag.
+@MainActor @Observable
+final class TaskSwipeSelection {
+    @ObservationIgnored private var current: TaskSwipePresentation?
+    private(set) var isPresented = false
+
+    subscript(id: UUID) -> TaskSwipePresentation? {
+        access(keyPath: \.[id])
+        return current?.id == id ? current : nil
+    }
+
+    func set(_ next: TaskSwipePresentation?) {
+        guard current != next else { return }
+        if let previous = current?.id, previous != next?.id {
+            withMutation(keyPath: \.[previous]) { current = nil }
+        }
+        if let next {
+            withMutation(keyPath: \.[next.id]) { current = next }
+        }
+        isPresented = next != nil
+    }
+
+    func dismissOnTap() {
+        if current?.activation == nil { set(nil) }
     }
 }
 

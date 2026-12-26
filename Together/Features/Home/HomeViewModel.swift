@@ -58,6 +58,55 @@ struct HomeTimelineSection: Identifiable, Hashable {
     }
 }
 
+struct HomeModeTimelineWaveSequence: Equatable {
+    let activeTaskIDs: [UUID]
+    private let indices: [UUID: Int]
+
+    init(activeTaskIDs: [UUID]) {
+        self.activeTaskIDs = activeTaskIDs
+        indices = Dictionary(activeTaskIDs.enumerated().map { ($0.element, $0.offset + 1) },
+                             uniquingKeysWith: { first, _ in first })
+    }
+
+    var dateHeaderIndex: Int? { activeTaskIDs.isEmpty ? nil : 0 }
+    var elementCount: Int { activeTaskIDs.isEmpty ? 0 : activeTaskIDs.count + 1 }
+
+    func taskIndex(for taskID: UUID) -> Int? {
+        indices[taskID]
+    }
+}
+
+/// One immutable presentation for the list, its sticky header and the mascot.
+final class HomeTimelineContent {
+    let sections: [HomeTimelineSection]
+    let sectionIDs: [String]
+    let overdueCount: Int
+    let wave: HomeModeTimelineWaveSequence
+    let builtAt: Date
+    let expiresAt: Date
+    let urgencyMinutes: Int?
+    private let sectionIndices: [String: Int]
+
+    init(sections: [HomeTimelineSection], overdueCount: Int, builtAt: Date, expiresAt: Date, urgencyMinutes: Int?) {
+        self.sections = sections
+        self.overdueCount = overdueCount
+        self.builtAt = builtAt
+        self.expiresAt = expiresAt
+        self.urgencyMinutes = urgencyMinutes
+        sectionIDs = sections.map(\.id)
+        sectionIndices = Dictionary(sectionIDs.enumerated().map { ($0.element, $0.offset) },
+                                    uniquingKeysWith: { first, _ in first })
+        wave = HomeModeTimelineWaveSequence(activeTaskIDs: sections.flatMap { $0.entries.map(\.itemID) })
+    }
+
+    var isEmpty: Bool { sections.isEmpty && overdueCount == 0 }
+
+    func dateBarSection(for id: String?) -> HomeTimelineSection? {
+        guard let id, let index = sectionIndices[id] else { return sections.first }
+        return sections[index]
+    }
+}
+
 struct HomeOverdueEntry: Identifiable, Hashable {
     let id: UUID
     let title: String
@@ -148,8 +197,17 @@ final class HomeViewModel {
     private var savedDetailDraft: TaskDraft?
     private var hasCompletedDeferredMaintenance = false
     private var insertedItemIDs: Set<UUID> = []
-    var selectedDate: Date = Date()
-    var items: [Item] = []
+    @ObservationIgnored private var cachedTimeline: HomeTimelineContent?
+    @ObservationIgnored private var itemIndices: [UUID: Int]?
+    var selectedDate: Date = Date() {
+        didSet { cachedTimeline = nil }
+    }
+    var items: [Item] = [] {
+        didSet {
+            cachedTimeline = nil
+            itemIndices = nil
+        }
+    }
     var loadState: LoadableState = .idle
     var operationErrorMessage: String?
     var externalRouteErrorMessage: String?
@@ -179,8 +237,12 @@ final class HomeViewModel {
     private var animatingCompletionOccurrenceKeys: Set<HomeItemOccurrenceKey> = []
     private var animatingReopeningOccurrenceKeys: Set<HomeItemOccurrenceKey> = []
     private var taskFollowMutationIDs: Set<UUID> = []
-    private var timelineHolds: [UUID: TodoTimelineHold] = [:]
-    private var quickQueues: [UUID: TodoQuickQueue] = [:]
+    private var timelineHolds: [UUID: TodoTimelineHold] = [:] {
+        didSet { cachedTimeline = nil }
+    }
+    private var quickQueues: [UUID: TodoQuickQueue] = [:] {
+        didSet { cachedTimeline = nil }
+    }
     @ObservationIgnored private var quickWrites: [UUID: Task<Void, Never>] = [:]
     private(set) var completionCounts: [HomeCompletionScope: Int] = [:]
     @ObservationIgnored private var completionCountRevision = 0
@@ -412,7 +474,7 @@ final class HomeViewModel {
     }
 
     func canDeleteItem(_ itemID: UUID) -> Bool {
-        guard let item = items.first(where: { $0.id == itemID }),
+        guard let item = item(for: itemID),
               let userID = sessionStore.currentUser?.id else { return true }
         return SoloPermissionService.canDeleteTask(item, actorID: userID)
     }
@@ -777,7 +839,13 @@ final class HomeViewModel {
     }
 
     func item(for itemID: UUID) -> Item? {
-        items.first { $0.id == itemID }
+        let source = items
+        if itemIndices == nil {
+            itemIndices = Dictionary(source.enumerated().map { ($0.element.id, $0.offset) },
+                                     uniquingKeysWith: { first, _ in first })
+        }
+        guard let index = itemIndices?[itemID] else { return nil }
+        return source[index]
     }
 
     func presentItemDetail(_ itemID: UUID) {
@@ -1614,7 +1682,7 @@ final class HomeViewModel {
     }
 
     var showsOverdueCapsule: Bool {
-        isViewingToday && items.contains(where: isOverdueTimelineItem)
+        isViewingToday && timelineContent.overdueCount > 0
     }
 
     var overdueCapsuleTitle: String {
@@ -1634,9 +1702,49 @@ final class HomeViewModel {
         primaryIncompleteTimelineItems.map(makeTimelineEntry)
     }
 
-    var activeTimelineSections: [HomeTimelineSection] {
-        // Each section has its own stable ordering. Avoid a full sort before grouping.
-        return makeActiveTimelineSections(from: items.filter(isPrimaryIncomplete))
+    var activeTimelineSections: [HomeTimelineSection] { timelineContent.sections }
+
+    var timelineContent: HomeTimelineContent {
+        // A cache hit must observe the same data sources as a miss, including
+        // in-place edits to a held item or the optimistic urgency queue.
+        let source = items
+        let date = selectedDate
+        _ = timelineHolds
+        _ = quickQueues
+        let preferences = sessionStore.currentUser?.preferences
+        let minutes = (preferences?.taskReminderEnabled ?? true) ? (preferences?.taskUrgencyWindowMinutes ?? 30) : nil
+        let now = Date.now
+        if let cachedTimeline, cachedTimeline.urgencyMinutes == minutes,
+           now >= cachedTimeline.builtAt, now < cachedTimeline.expiresAt {
+            return cachedTimeline
+        }
+
+        let today = calendar.isDate(date, inSameDayAs: now)
+        var expiry = calendar.dateInterval(of: .day, for: now)?.end ?? now
+        var active: [Item] = []
+        var overdue = 0
+        for item in source where shouldDisplayInCurrentTimeline(item) {
+            if today && isOverdueTimelineItem(item) {
+                overdue += 1
+                continue
+            }
+            guard !isCompleted(item, on: date) else { continue }
+            active.append(item)
+            if today, item.hasExplicitTime,
+               let due = item.occurrenceDueDate(on: date, calendar: calendar) ?? item.dueAt, due >= now {
+                expiry = min(expiry, due)
+                if let minutes {
+                    let imminent = due.addingTimeInterval(-Double(minutes) * 60)
+                    if imminent > now { expiry = min(expiry, imminent) }
+                }
+            }
+        }
+        let result = HomeTimelineContent(
+            sections: makeActiveTimelineSections(from: active), overdueCount: overdue,
+            builtAt: now, expiresAt: expiry, urgencyMinutes: minutes
+        )
+        cachedTimeline = result
+        return result
     }
 
     var completedTimelineEntries: [HomeTimelineEntry] {

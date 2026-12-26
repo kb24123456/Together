@@ -41,18 +41,24 @@ float2 ambientHash22(float2 p) {
         float layerSpeed = (0.12 + layerIndex * 0.08) * 0.65;
         float2 st = float2(uv.x, uv.y + motionTime * layerSpeed) * scale;
         float2 cellID = floor(st);
-        float2 cellPosition = fract(st) - 0.5;
-        float2 randomPosition = ambientHash22(cellID + layerSeed);
         float densityNoise = ambientHash12(cellID + layerSeed + 78.9);
 
         // Light mode uses fewer, clearer particles on the white canvas while
         // dark mode preserves its existing 16% active-cell distribution.
         float densityThreshold = mix(0.88, 0.84, darkAppearance);
         if (densityNoise > densityThreshold) {
+            float2 cellPosition = fract(st) - 0.5;
+            float2 randomPosition = ambientHash22(cellID + layerSeed);
             float2 particlePosition = (randomPosition - 0.5) * 0.64;
             float swaySpeed = 0.65 + randomPosition.x * 1.45;
             float swayAmount = 0.025 + randomPosition.y * 0.040;
             particlePosition.x += sin(motionTime * swaySpeed + randomPosition.y * 6.2831853) * swayAmount;
+
+            // Skip radius and opacity work only beyond the maximum visible
+            // radius (1.10pt + 0.35pt antialiasing), with a rounding margin.
+            if (length(cellPosition - particlePosition) * size.y > 1.5 * scale) {
+                continue;
+            }
 
             float nearWeight = 1.0 - layerIndex / 3.0;
             float darkMinimumRadiusPoints = mix(0.40, 0.60, nearWeight);

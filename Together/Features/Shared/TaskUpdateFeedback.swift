@@ -64,7 +64,7 @@ struct TaskUpdateFeedback: Identifiable, Equatable, Sendable {
         )
     }
 
-    init?(before: PeriodicTask, after: PeriodicTask, isSnooze: Bool = false) {
+    init?(before: PeriodicTask, after: PeriodicTask, isSnooze: Bool = false, including localFields: Set<String>? = nil) {
         guard before.id == after.id else { return nil }
         var fields: [String] = []
         if before.cycle != after.cycle { fields.append("周期") }
@@ -76,6 +76,7 @@ struct TaskUpdateFeedback: Identifiable, Equatable, Sendable {
         if before.title != after.title { fields.append("标题") }
         if (before.notes ?? "") != (after.notes ?? "") { fields.append("备注") }
         if isSnooze, before.deferredUntil != after.deferredUntil { fields.append("日期") }
+        if let localFields { fields.removeAll { !localFields.contains($0) } }
         guard !fields.isEmpty else { return nil }
         self.init(taskID: after.id, title: after.title, dueAt: isSnooze ? after.deferredUntil : nil,
                   changedFields: fields, isSnooze: isSnooze)

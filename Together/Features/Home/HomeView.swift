@@ -1,15 +1,5 @@
 import SwiftUI
 
-struct HomeModeTimelineWaveSequence: Equatable {
-    let activeTaskIDs: [UUID]
-    var dateHeaderIndex: Int? { activeTaskIDs.isEmpty ? nil : 0 }
-    var elementCount: Int { activeTaskIDs.isEmpty ? 0 : activeTaskIDs.count + 1 }
-
-    func taskIndex(for taskID: UUID) -> Int? {
-        activeTaskIDs.firstIndex(of: taskID).map { $0 + 1 }
-    }
-}
-
 struct HomeView: View {
     @Environment(AppContext.self) private var appContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -299,31 +289,8 @@ struct HomeView: View {
         }
     }
 
-    // Share one projection across the header, lazy sections and row animations.
-    // Its lifetime is one render so date and reminder changes need no cache invalidation.
-    private struct TimelineContent {
-        let sections: [HomeTimelineSection]
-        let sectionIDs: [String]
-        let overdueCount: Int
-        let wave: HomeModeTimelineWaveSequence
-
-        var isEmpty: Bool { sections.isEmpty && overdueCount == 0 }
-
-        func dateBarSection(for id: String?) -> HomeTimelineSection? {
-            guard let id else { return sections.first }
-            return sections.first { $0.id == id } ?? sections.first
-        }
-
-        @MainActor init(_ model: HomeViewModel) {
-            sections = model.activeTimelineSections
-            sectionIDs = sections.map(\.id)
-            overdueCount = model.isViewingToday ? model.overdueEntryCount : 0
-            wave = HomeModeTimelineWaveSequence(activeTaskIDs: sections.flatMap { $0.entries.map(\.itemID) })
-        }
-    }
-
     private var tasksContent: some View {
-        let timeline = TimelineContent(viewModel)
+        let timeline = viewModel.timelineContent
         return ZStack(alignment: .top) {
             if showsStartupRestorePlaceholder {
                 ScrollView {
@@ -365,6 +332,7 @@ struct HomeView: View {
             } else {
                 ScrollViewReader { scrollProxy in
                     timelineList(timeline)
+                        .modifier(ScreenshotThumbnailPrefetch(ids: timeline.wave.activeTaskIDs.prefix(24)))
                         .id("timeline-\(viewModel.selectedDateKey)")
                         .transition(timelineTransition)
                         .onReceive(NotificationCenter.default.publisher(for: .openTaskFromNudge)) { notif in
@@ -554,7 +522,7 @@ struct HomeView: View {
         onInteractionChanged?(isRootSurfaceVisible && phase != .idle)
     }
 
-    private func timelineList(_ timeline: TimelineContent) -> some View {
+    private func timelineList(_ timeline: HomeTimelineContent) -> some View {
         VStack(spacing: 0) {
             if #unavailable(iOS 26.0), timeline.overdueCount > 0 {
                 overdueSummaryButton(count: timeline.overdueCount)
@@ -625,7 +593,7 @@ struct HomeView: View {
     }
 
     private func timelineScrollView(
-        _ timeline: TimelineContent,
+        _ timeline: HomeTimelineContent,
         usesDateBar: Bool
     ) -> some View {
         let waveSequence = timeline.wave
@@ -703,7 +671,7 @@ struct HomeView: View {
     @ViewBuilder
     private func timelineSectionHeader(
         _ section: HomeTimelineSection,
-        timeline: TimelineContent,
+        timeline: HomeTimelineContent,
         usesDateBar: Bool
     ) -> some View {
         if usesDateBar, section.id == timeline.sections.first?.id {
@@ -806,7 +774,7 @@ struct HomeView: View {
     }
 
     @ViewBuilder
-    private func timelineSectionHeader(_ section: HomeTimelineSection, timeline: TimelineContent) -> some View {
+    private func timelineSectionHeader(_ section: HomeTimelineSection, timeline: HomeTimelineContent) -> some View {
         if section.id == timeline.sections.first?.id {
             let waveSequence = timeline.wave
             timelineSectionHeaderLayout(section)
@@ -999,7 +967,7 @@ struct HomeView: View {
             }
             .padding(.horizontal, TodoInlineLayout.edgeInset)
             .padding(.vertical, expanded ? TodoInlineLayout.verticalInset : 0)
-            .modifier(TodoInlineSurface(expanded: expanded, taskID: entry.itemID, transition: taskDetailTransition))
+            .modifier(TodoInlineSurface(expanded: expanded, route: .todo(entry.itemID), transition: taskDetailTransition))
             .padding(.horizontal, timelineRowHorizontalInset - TodoInlineLayout.edgeInset)
             .padding(.top, expanded && index > 0 ? 10 : timelineRowVerticalInset)
             .padding(.bottom, expanded && index + 1 < entries.count ? 12 : timelineRowVerticalInset)
@@ -2301,6 +2269,7 @@ private struct HomeOverdueSummarySheet: View {
                 .padding(.bottom, AppTheme.spacing.sm)
 
             overdueList
+                .modifier(ScreenshotThumbnailPrefetch(ids: displayedEntries.prefix(24).map(\.id)[...]))
                 .padding(.horizontal, AppTheme.spacing.xl)
                 .padding(.bottom, AppTheme.spacing.xs) // normalized 8→6
         }

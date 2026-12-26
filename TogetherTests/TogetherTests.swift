@@ -2215,6 +2215,199 @@ struct TogetherTests {
         #expect(viewModel.tasks.first?.title == "新标题")
     }
 
+    @Test func homeTimelineReusesProjectionAndInvalidatesOnInPlaceEdits() throws {
+        let model = makeInlineDetailHomeViewModel(repository: MockItemRepository(items: []))
+        let first = makeHomeFilterItem(title: "第一项", completedAt: nil, status: .inProgress)
+        let second = makeHomeFilterItem(title: "第二项", completedAt: nil, status: .inProgress)
+        model.items = [first, second]
+        let initial = model.timelineContent
+        #expect(model.timelineContent === initial)
+        #expect(model.item(for: second.id)?.title == second.title)
+        let flag = ObservationChangeFlag()
+        withObservationTracking {
+            _ = model.timelineContent
+        } onChange: { flag.value = true }
+        model.items.swapAt(0, 1)
+        model.items[0].title = "修改后的标题"
+        #expect(flag.value)
+        #expect(model.item(for: second.id)?.title == "修改后的标题")
+        let changed = model.timelineContent
+        #expect(changed !== initial)
+        #expect(changed.wave.taskIndex(for: first.id) == changed.wave.activeTaskIDs.firstIndex(of: first.id).map { $0 + 1 })
+        #expect(changed.dateBarSection(for: "missing") == changed.sections.first)
+        model.items.removeFirst()
+        #expect(model.item(for: second.id) == nil)
+        #expect(model.timelineContent.wave.activeTaskIDs == [first.id])
+        model.selectedDate = .now.addingTimeInterval(86_400)
+        #expect(model.timelineContent.sections.first?.dayStart == Calendar.current.startOfDay(for: model.selectedDate))
+    }
+
+    @Test func homeTimelineObservesHoldsOverdueAndTimeBoundaries() throws {
+        let model = makeInlineDetailHomeViewModel(repository: MockItemRepository(items: []))
+        let due = Date.now.addingTimeInterval(3600)
+        let task = makeReminderTestItem(dueAt: due, hasExplicitTime: true, remindAt: nil)
+        model.items = [task]
+        let initial = model.timelineContent
+        #expect(initial.expiresAt <= due)
+        #expect(!model.showsOverdueCapsule)
+        let token = try #require(model.holdTimelinePosition(for: task.id))
+        model.items[0].dueAt = Date.now.addingTimeInterval(-3600)
+        #expect(model.timelineContent.wave.activeTaskIDs == [task.id])
+        #expect(!model.showsOverdueCapsule)
+        model.discardTimelineInteraction(token)
+        #expect(model.showsOverdueCapsule)
+        #expect(model.timelineContent.overdueCount == 1)
+        #expect(model.activeTimelineSections.isEmpty)
+    }
+
+    @Test func routineSnapshotTracksHistoryDeferralDayAndCycle() {
+        let model = makeRoutinesViewModel()
+        let start = Calendar.current.startOfDay(for: .now)
+        model.referenceDate = start
+        model.selectedCycle = .daily
+        let history = (1...365).map { PeriodicCompletion(periodKey: "old-\($0)", completedAt: start) }
+        var done = makePeriodicTask(title: "已完成", cycle: .daily, completions: history)
+        done.completions.append(PeriodicCompletion(
+            periodKey: PeriodicCycleCalculator.periodKey(for: .daily, date: start), completedAt: start
+        ))
+        let a = makePeriodicTask(title: "甲", cycle: .daily, completions: history)
+        let b = makePeriodicTask(title: "乙", cycle: .daily, completions: history)
+        var later = makePeriodicTask(title: "稍后", cycle: .weekly)
+        later.deferredUntil = start.addingTimeInterval(120)
+        model.tasks = [done, a, b, later]
+        let list = model.currentList
+        #expect(list.rows.map(\.id) == [a.id, b.id, done.id])
+        #expect(list.pendingCount == 2 && list.completedCount == 1)
+        #expect(list.completionProgress == model.summary(for: .daily).completionProgress)
+        #expect(list.nextResume == later.deferredUntil)
+        model.holdCard(a.id)
+        #expect(model.currentList === list)
+        model.releaseCard(showFeedback: true)
+        #expect(model.currentList === list)
+        model.refreshReferenceDate(at: start.addingTimeInterval(60))
+        #expect(model.currentList === list)
+        model.refreshReferenceDate(at: start.addingTimeInterval(120))
+        #expect(model.currentList !== list)
+        #expect(model.nextDeferredTaskResumeDate == nil)
+        model.referenceDate = start.addingTimeInterval(90_000)
+        #expect(model.currentList.completedCount == 0)
+        model.tasks[1].sortOrder = -1
+        #expect(model.currentList.rows.first?.id == a.id)
+        model.selectedCycle = .weekly
+        #expect(model.currentTasks.map(\.id) == [later.id])
+    }
+
+    @Test func periodicCardSavesLatestScheduleAndKeepsSeparateEditorDraft() async throws {
+        let task = makePeriodicTask(title: "定期", cycle: .daily)
+        let service = CapturingPeriodicTaskApplicationService(tasks: [task])
+        let model = makeRoutinesViewModel(periodicTaskApplicationService: service)
+        model.selectedCycle = .daily
+        model.tasks = [task]
+        model.holdCard(task.id)
+        var draft = model.inlineDraft(for: task)
+        model.submitSchedule(draft, for: task.id)
+        #expect(service.updatedDrafts.isEmpty)
+        draft.updateDraftCycle(.weekly)
+        draft.updateDraftTargetDay(.dayOfPeriod(4))
+        model.submitSchedule(draft, for: task.id)
+        draft.updateDraftTargetTime(hour: 18, minute: 20)
+        draft.updateDraftReminder(leadMinutes: 15)
+        model.submitSchedule(draft, for: task.id)
+        #expect(!model.presentDetailForMorph(task.id))
+        #expect(model.inlineDraft(for: task) == draft)
+        #expect(model.detailDraft == nil)
+        await model.waitForSchedule(task.id)
+        #expect(service.updatedDrafts.last == draft.periodicTaskDraft)
+        #expect(model.currentTasks.first?.id == task.id)
+        #expect(model.updateFeedback == nil)
+        #expect(model.presentDetailForMorph(task.id))
+        #expect(model.detailDraft == draft)
+        model.updateDraftTitle("放弃这次全屏修改")
+        model.finishMorphDetail()
+        #expect(model.tasks.first?.title == task.title)
+        model.releaseCard(showFeedback: true)
+        #expect(model.currentTasks.isEmpty)
+        #expect(model.consumeUpdateFeedback()?.changedFields == ["周期", "日期", "时间", "提醒"])
+        model.selectedCycle = .weekly
+        #expect(model.currentTasks.first?.reminderRules == draft.reminderRules)
+    }
+
+    @Test func periodicCardClearsReminderAndPreservesNewerText() async {
+        let rule = PeriodicReminderRule(hour: 8, minute: 15, reminderLeadMinutes: 5)
+        let task = makePeriodicTask(title: "原始", cycle: .daily, reminderRules: [rule])
+        let service = CapturingPeriodicTaskApplicationService(tasks: [task])
+        let model = makeRoutinesViewModel(periodicTaskApplicationService: service)
+        model.tasks = [task]
+        var draft = model.inlineDraft(for: task)
+        draft.clearDraftTargetTime()
+        model.tasks[0].title = "最新"
+        model.tasks[0].notes = "新备注"
+        model.submitSchedule(draft, for: task.id)
+        await model.waitForSchedule(task.id)
+        #expect(service.updatedDrafts.first?.title == "最新")
+        #expect(service.updatedDrafts.first?.notes == "新备注")
+        #expect(service.updatedDrafts.first?.reminderRules.isEmpty == true)
+    }
+
+    @Test func periodicCardFailedWriteRestoresSavedValuesAndKeepsCard() async {
+        let task = makePeriodicTask(title: "原始", cycle: .daily)
+        let service = CapturingPeriodicTaskApplicationService(tasks: [task], shouldFailUpdates: true)
+        let model = makeRoutinesViewModel(periodicTaskApplicationService: service)
+        model.tasks = [task]
+        model.holdCard(task.id)
+        var draft = model.inlineDraft(for: task)
+        draft.updateDraftCycle(.weekly)
+        model.submitSchedule(draft, for: task.id)
+        await model.waitForSchedule(task.id)
+        #expect(model.inlineDraft(for: task) == RoutineInlineDraft(task: task))
+        #expect(model.heldTaskID == task.id)
+        #expect(model.operationErrorMessage != nil)
+        model.releaseCard(showFeedback: true)
+        #expect(model.updateFeedback == nil)
+    }
+
+    @Test func periodicCardRevertedEditDoesNotAnnounceAndSwitchReleasesPlacement() async {
+        let task = makePeriodicTask(title: "原始", cycle: .daily)
+        let service = CapturingPeriodicTaskApplicationService(tasks: [task])
+        let model = makeRoutinesViewModel(periodicTaskApplicationService: service)
+        model.selectedCycle = .daily
+        model.tasks = [task]
+        model.holdCard(task.id)
+        var draft = RoutineInlineDraft(task: task)
+        draft.updateDraftTargetTime(hour: 13, minute: 30)
+        model.submitSchedule(draft, for: task.id)
+        await model.waitForSchedule(task.id)
+        model.submitSchedule(RoutineInlineDraft(task: task), for: task.id)
+        await model.waitForSchedule(task.id)
+        model.releaseCard(showFeedback: true)
+        #expect(model.updateFeedback == nil)
+
+        model.holdCard(task.id)
+        draft.updateDraftCycle(.monthly)
+        model.submitSchedule(draft, for: task.id)
+        await model.waitForSchedule(task.id)
+        #expect(model.currentList.includesMovedCard)
+        model.selectedCycle = .weekly
+        #expect(model.heldTaskID == nil)
+        #expect(model.currentTasks.isEmpty)
+        model.selectedCycle = .monthly
+        #expect(model.currentTasks.map(\.id) == [task.id])
+    }
+
+    @Test func periodicCardCompletionWaitsForNewCycleSave() async {
+        let task = makePeriodicTask(title: "原始", cycle: .daily)
+        let service = CapturingPeriodicTaskApplicationService(tasks: [task])
+        let model = makeRoutinesViewModel(periodicTaskApplicationService: service)
+        model.tasks = [task]
+        var draft = RoutineInlineDraft(task: task)
+        draft.updateDraftCycle(.weekly)
+        model.submitSchedule(draft, for: task.id)
+        await model.toggleCompletion(taskID: task.id)
+        let key = PeriodicCycleCalculator.periodKey(for: .weekly, date: model.referenceDate)
+        #expect(model.tasks.first?.cycle == .weekly)
+        #expect(model.tasks.first?.isCompleted(forPeriodKey: key) == true)
+    }
+
     @Test func routineStreamUsesCurrentCycleAndReevaluatesDeferredRows() {
         let model = makeRoutinesViewModel()
         model.referenceDate = Calendar.current.startOfDay(for: .now)

@@ -2,9 +2,42 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 import Testing
+import Synchronization
 @testable import Together
 
 struct TaskSwipeMotionTests {
+    @MainActor @Test func swipeInvalidatesOnlyPreviousAndCurrentRows() {
+        let selection = TaskSwipeSelection()
+        let a = UUID(), b = UUID(), unrelated = UUID()
+        let updates = Mutex<[UUID]>([])
+        func observe(_ id: UUID) {
+            withObservationTracking {
+                _ = selection[id]
+            } onChange: { updates.withLock { $0.append(id) } }
+        }
+        observe(a)
+        observe(b)
+        observe(unrelated)
+        selection.set(nil)
+        selection.set(.init(id: a))
+        #expect(updates.withLock { $0 } == [a])
+        observe(a)
+        selection.set(.init(id: a))
+        selection.set(.init(id: b))
+        #expect(updates.withLock { $0 } == [a, a, b])
+        #expect(selection[a] == nil && selection[b]?.id == b)
+        observe(b)
+        selection.set(.init(id: b, activation: .urgent(true)))
+        selection.dismissOnTap()
+        #expect(selection.isPresented && selection[b]?.activation == .urgent(true))
+        #expect(updates.withLock { $0 } == [a, a, b, b])
+        selection.set(nil)
+        #expect(!selection.isPresented && selection[b] == nil)
+        selection.set(.init(id: a, leading: true))
+        selection.dismissOnTap()
+        #expect(!selection.isPresented && selection[a] == nil)
+    }
+
     @Test func nativeRightSwipeAndVerticalScrollRemainAvailable() {
         func accepts(_ x: CGFloat, _ y: CGFloat, open: Bool = false, trailing: Bool = true,
                      legacy: Bool = false) -> Bool {

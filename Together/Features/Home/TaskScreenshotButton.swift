@@ -5,6 +5,7 @@ import UIKit
 extension EnvironmentValues {
     @Entry var isScreenshotEditorPresented = false
     @Entry var taskScreenshots: [UUID: PersistentTaskScreenshot] = [:]
+    @Entry var screenshotThumbnails: ScreenshotThumbnailCache?
     @Entry var screenshotPeek: Binding<ScreenshotPeek?> = .constant(nil)
     @Entry var screenshotGalleryPages: ScreenshotGalleryPages?
 }
@@ -25,14 +26,77 @@ struct ScreenshotBackgroundBlur: ViewModifier {
 }
 
 struct ScreenshotTimelineContext<Content: View>: View {
+    @State private var thumbnails = ScreenshotThumbnailCache()
     @Query private var attachments: [PersistentTaskScreenshot]
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         content()
             .modifier(ScreenshotBackgroundBlur())
-            .environment(\.taskScreenshots, Dictionary(attachments.map { ($0.taskID, $0) },
+            .environment(\.screenshotThumbnails, thumbnails)
+            .environment(\.taskScreenshots, Dictionary(attachments.lazy.map { ($0.taskID, $0) },
                                                        uniquingKeysWith: { first, _ in first }))
+    }
+}
+
+extension UIImage {
+    var screenshotMemoryCost: Int {
+        guard let cgImage else { return Int(size.width * size.height * 4) }
+        return cgImage.bytesPerRow * cgImage.height
+    }
+}
+
+// Keep the existing gallery budget across all three thumbnail entry points.
+// Key by the bytes, so replacing a store or attachment cannot return a stale image.
+@MainActor
+final class ScreenshotThumbnailCache {
+    private let images = NSCache<NSData, UIImage>()
+
+    init() {
+        images.countLimit = 128
+        images.totalCostLimit = 8 * 1024 * 1024
+    }
+
+    func thumbnail(_ data: Data) -> UIImage? {
+        if let image = images.object(forKey: data as NSData) { return image }
+        // A cold first appearance still needs its original, immediately tappable image.
+        guard let image = UIImage(data: data) else { return nil }
+        store(image, data: data)
+        return image
+    }
+
+    func prepare(_ data: Data) async {
+        guard !Task.isCancelled, images.object(forKey: data as NSData) == nil,
+              let image = await Self.decode(data), !Task.isCancelled,
+              images.object(forKey: data as NSData) == nil else { return }
+        store(image, data: data)
+    }
+
+    @concurrent
+    private static func decode(_ data: Data) async -> UIImage? {
+        guard !Task.isCancelled else { return nil }
+        return UIImage(data: data)?.preparingForDisplay()
+    }
+
+    private func store(_ image: UIImage, data: Data) {
+        images.setObject(image, forKey: data as NSData, cost: data.count + image.screenshotMemoryCost)
+    }
+}
+
+struct ScreenshotThumbnailPrefetch: ViewModifier {
+    let ids: ArraySlice<UUID>
+    @Environment(\.taskScreenshots) private var attachments
+    @Environment(\.screenshotThumbnails) private var thumbnails
+
+    func body(content: Content) -> some View {
+        content.task(id: ids, priority: .utility) {
+            guard let thumbnails, !attachments.isEmpty else { return }
+            // One small index image at a time. Never fetch originals or pass models across actors.
+            for id in ids {
+                guard !Task.isCancelled else { return }
+                if let data = attachments[id]?.thumbnail { await thumbnails.prepare(data) }
+            }
+        }
     }
 }
 
@@ -110,6 +174,24 @@ struct TaskScreenshotButton: View {
     var radius: CGFloat = 8
     var title: String?
     @Environment(\.taskScreenshots) private var screenshots
+    @Environment(\.screenshotThumbnails) private var thumbnails
+
+    var body: some View {
+        if let data = screenshots[taskID]?.thumbnail, let thumbnail = thumbnails?.thumbnail(data) {
+            ScreenshotImageButton(taskID: taskID, size: size, radius: radius, title: title,
+                                  data: data, thumbnail: thumbnail)
+        }
+    }
+}
+
+// Rows without an attachment need neither a UIKit anchor nor any preview state.
+private struct ScreenshotImageButton: View {
+    let taskID: UUID
+    let size: CGSize
+    let radius: CGFloat
+    let title: String?
+    let data: Data
+    let thumbnail: UIImage
     @Environment(\.screenshotPeek) private var selection
     @State private var thumbnailAnchor = ScreenshotBackdropSource()
     @Environment(\.screenshotGalleryPages) private var gallery
@@ -120,46 +202,43 @@ struct TaskScreenshotButton: View {
     @Environment(\.modelContext) private var context
 
     var body: some View {
-        if let data = screenshots[taskID]?.thumbnail,
-           let thumbnail = gallery?.registry.thumbnail(data) ?? UIImage(data: data) {
-            let pixels = CGSize(width: size.width * displayScale, height: size.height * displayScale)
-            let preview = canvasImage ?? gallery?.registry.preview(for: taskID, pixels: pixels, thumbnail: data)
-            Button {
-                guard selection.wrappedValue == nil, thumbnailAnchor.anchor?.window != nil else { return }
-                guard let peek = ScreenshotPeek(taskID: taskID, source: thumbnailAnchor, radius: radius,
-                                                thumbnail: preview ?? thumbnail, gallery: gallery) else { return }
-                HomeInteractionFeedback.selection()
-                selection.wrappedValue = peek
-            } label: {
-                picture(preview: preview, thumbnail: thumbnail)
-                    .opacity(selection.wrappedValue?.currentID == taskID ? 0 : 1)
-                    .background { backdropAnchor(thumbnail: thumbnail) }
-                    .frame(width: size.width, height: size.height, alignment: gallery == nil ? .center : .bottom)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(title.map { "查看截图，\($0)" } ?? "查看待办截图")
-            .frame(width: size.width, height: size.height)
-            .task(id: pixels) {
-                guard let gallery else { return }
-                if let cached = gallery.registry.preview(for: taskID, pixels: pixels, thumbnail: data) {
-                    canvasImage = cached
-                    return
-                }
-                let image = await ScreenshotPeek.loadImage(taskID: taskID, container: context.container, size: pixels)
-                guard !Task.isCancelled else { return }
-                if let image {
-                    var edge = gallery.registry.edge(for: taskID)
-                    if edge == nil, let cgImage = thumbnail.cgImage {
-                        edge = await ScreenshotEdge.measure(cgImage)
-                    }
-                    guard !Task.isCancelled else { return }
-                    gallery.registry.storePreview(image, for: taskID, pixels: pixels, thumbnail: data, edge: edge ?? ScreenshotEdge())
-                }
-                canvasImage = image ?? thumbnail
-            }
-            .onDisappear { canvasImage = nil }
+        let pixels = CGSize(width: size.width * displayScale, height: size.height * displayScale)
+        let preview = canvasImage ?? gallery?.registry.preview(for: taskID, pixels: pixels, thumbnail: data)
+        Button {
+            guard selection.wrappedValue == nil, thumbnailAnchor.anchor?.window != nil else { return }
+            guard let peek = ScreenshotPeek(taskID: taskID, source: thumbnailAnchor, radius: radius,
+                                            thumbnail: preview ?? thumbnail, gallery: gallery) else { return }
+            HomeInteractionFeedback.selection()
+            selection.wrappedValue = peek
+        } label: {
+            picture(preview: preview, thumbnail: thumbnail)
+                .opacity(selection.wrappedValue?.currentID == taskID ? 0 : 1)
+                .background { backdropAnchor(thumbnail: thumbnail) }
+                .frame(width: size.width, height: size.height, alignment: gallery == nil ? .center : .bottom)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title.map { "查看截图，\($0)" } ?? "查看待办截图")
+        .frame(width: size.width, height: size.height)
+        .task(id: pixels) {
+            guard let gallery else { return }
+            if let cached = gallery.registry.preview(for: taskID, pixels: pixels, thumbnail: data) {
+                canvasImage = cached
+                return
+            }
+            let image = await ScreenshotPeek.loadImage(taskID: taskID, container: context.container, size: pixels)
+            guard !Task.isCancelled else { return }
+            if let image {
+                var edge = gallery.registry.edge(for: taskID)
+                if edge == nil, let cgImage = thumbnail.cgImage {
+                    edge = await ScreenshotEdge.measure(cgImage)
+                }
+                guard !Task.isCancelled else { return }
+                gallery.registry.storePreview(image, for: taskID, pixels: pixels, thumbnail: data, edge: edge ?? ScreenshotEdge())
+            }
+            canvasImage = image ?? thumbnail
+        }
+        .onDisappear { canvasImage = nil }
     }
 
     // The fitted image can occupy just a fraction of the tappable slot.

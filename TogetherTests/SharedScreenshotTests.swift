@@ -23,7 +23,28 @@ struct SharedScreenshotTests {
         #expect(registry.preview(for: UUID(), pixels: pixels, thumbnail: data) == nil)
         #expect(registry.preview(for: id, pixels: .zero, thumbnail: data) == nil)
         #expect(registry.preview(for: id, pixels: pixels, thumbnail: Data()) == nil)
-        #expect(registry.thumbnail(data)?.size == UIImage(data: data)?.size)
+    }
+
+    @Test func thumbnailCacheReusesImagesAndDistinguishesReplacements() async throws {
+        let cache = ScreenshotThumbnailCache()
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 56, height: 44))
+        let red = try #require(renderer.image { ctx in
+            UIColor.red.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 56, height: 44))
+        }.pngData())
+        let blue = try #require(renderer.image { ctx in
+            UIColor.blue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 56, height: 44))
+        }.pngData())
+        await cache.prepare(red)
+        let first = try #require(cache.thumbnail(red))
+        #expect(first.size == UIImage(data: red)?.size)
+        #expect(cache.thumbnail(Data([UInt8](red))) === first)
+        let replacement = try #require(cache.thumbnail(blue))
+        #expect(replacement !== first)
+        await cache.prepare(blue)
+        #expect(cache.thumbnail(blue) === replacement)
+        #expect(cache.thumbnail(Data()) == nil)
     }
 
     @Test func galleryCachesOnlyLiveTasksDimensionsAndEdgeMeasurements() throws {

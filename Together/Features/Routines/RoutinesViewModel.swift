@@ -25,7 +25,58 @@ struct RoutineDimensionSummary: Equatable {
 
 }
 
+/// Sorted once per cycle and data revision. The pending prefix also determines
+/// every row's completion state without searching its history during layout.
+final class RoutineCycleList {
+    let cycle: PeriodicCycle
+    let rows: [PeriodicTask]
+    let pendingCount: Int
+    let daysRemaining: Int
+    let nextResume: Date?
+    let includesMovedCard: Bool
+    var totalCount: Int { rows.count }
+    var completedCount: Int { totalCount - pendingCount }
+    var completionProgress: Double { totalCount == 0 ? 0 : Double(completedCount) / Double(totalCount) }
+
+    init(tasks: [PeriodicTask], cycle: PeriodicCycle, date: Date, calendar: Calendar, heldID: UUID? = nil) {
+        self.cycle = cycle
+        let key = PeriodicCycleCalculator.periodKey(for: cycle, date: date, calendar: calendar)
+        var pending: [PeriodicTask] = []
+        var completed: [PeriodicTask] = []
+        var resume: Date?
+        var moved = false
+        for task in tasks {
+            // The wake-up timer covers all cycles, including those currently hidden.
+            if let until = task.deferredUntil, until > date {
+                resume = min(resume ?? until, until)
+                continue
+            }
+            guard task.cycle == cycle || task.id == heldID else { continue }
+            let taskKey: String
+            if task.cycle == cycle {
+                taskKey = key
+            } else {
+                moved = true
+                taskKey = PeriodicCycleCalculator.periodKey(for: task.cycle, date: date, calendar: calendar)
+            }
+            if task.isCompleted(forPeriodKey: taskKey) {
+                completed.append(task)
+            } else {
+                pending.append(task)
+            }
+        }
+        pending.sort { $0.sortOrder < $1.sortOrder }
+        completed.sort { $0.sortOrder < $1.sortOrder }
+        pendingCount = pending.count
+        rows = pending + completed
+        daysRemaining = PeriodicCycleCalculator.daysRemainingInPeriod(for: cycle, date: date, calendar: calendar)
+        nextResume = resume
+        includesMovedCard = moved
+    }
+}
+
 struct RoutineTaskDisplayText: Equatable {
+    let hasNotes: Bool
     let primarySubtitle: String
     let propertyText: String?
 
@@ -38,6 +89,7 @@ struct RoutineTaskDisplayText: Equatable {
         let noteText = trimmedNotes?.isEmpty == false ? trimmedNotes : nil
         let targetText = RoutineTaskPropertyText.text(for: task, calendar: calendar)
         return RoutineTaskDisplayText(
+            hasNotes: noteText != nil,
             primarySubtitle: noteText ?? (targetText.isEmpty ? (isCompleted ? "已完成" : "进行中") : targetText),
             propertyText: noteText != nil && targetText.isEmpty == false ? targetText : nil
         )
@@ -99,6 +151,56 @@ struct RoutineInlineDraft: Equatable {
         notes = draft.notes ?? ""
         cycle = draft.cycle
         reminderRules = draft.reminderRules
+    }
+
+    mutating func updateDraftCycle(_ cycle: PeriodicCycle) {
+        self.cycle = cycle
+        if let first = reminderRules.first {
+            let normalized = RoutinesViewModel.normalizedRule(first, for: cycle)
+            reminderRules = normalized.isEmpty ? [] : [normalized]
+        }
+    }
+
+    mutating func updateDraftTargetDay(_ timing: PeriodicReminderRule.Timing) {
+        mutateDraftRule { $0.timing = timing }
+    }
+
+    mutating func clearDraftTargetDay() {
+        mutateDraftRule { $0.timing = nil }
+    }
+
+    mutating func updateDraftTargetTime(hour: Int, minute: Int) {
+        mutateDraftRule {
+            $0.hour = hour
+            $0.minute = minute
+        }
+    }
+
+    mutating func clearDraftTargetTime() {
+        mutateDraftRule {
+            $0.hour = nil
+            $0.minute = nil
+            $0.reminderLeadMinutes = nil
+            $0.reminderDelivery = nil
+        }
+    }
+
+    mutating func updateDraftReminder(leadMinutes: Int?) {
+        mutateDraftRule {
+            $0.reminderLeadMinutes = leadMinutes
+            if leadMinutes == nil {
+                $0.reminderDelivery = nil
+            } else if $0.reminderDelivery == nil {
+                // Compatibility-only field; the scheduler's global preference is authoritative.
+                $0.reminderDelivery = .notification
+            }
+        }
+    }
+
+    private mutating func mutateDraftRule(_ mutation: (inout PeriodicReminderRule) -> Void) {
+        var rule = reminderRules.first ?? PeriodicReminderRule()
+        mutation(&rule)
+        reminderRules = rule.isEmpty ? [] : [rule]
     }
 
     var periodicTaskDraft: PeriodicTaskDraft {
@@ -206,7 +308,10 @@ final class RoutinesViewModel {
     private let periodicTaskApplicationService: PeriodicTaskApplicationServiceProtocol
     private let calendar = Calendar.current
 
-    var tasks: [PeriodicTask] = []
+    var tasks: [PeriodicTask] = [] {
+        didSet { cachedList = nil }
+    }
+    @ObservationIgnored private var cachedList: RoutineCycleList?
     var loadState: LoadableState = .idle
     var operationErrorMessage: String?
     /// Transient UI feedback for a successful local completion, independent of reloads and sync.
@@ -219,17 +324,44 @@ final class RoutinesViewModel {
         return updateFeedback
     }
 
-    func invalidateUpdateFeedback() {
+    func invalidateUpdateFeedback(preservingCard: Bool = false) {
+        if !preservingCard { cardEdits = nil }
         updateFeedbackGeneration &+= 1
         updateFeedback = nil
     }
 
-    var referenceDate: Date = .now
-    var selectedCycle: PeriodicCycle = .daily
+    var referenceDate: Date = .now {
+        didSet {
+            if referenceDate < oldValue || !calendar.isDate(referenceDate, inSameDayAs: oldValue)
+                || cachedList?.nextResume.map({ $0 <= referenceDate }) == true {
+                cachedList = nil
+            }
+        }
+    }
+    var selectedCycle: PeriodicCycle = .daily {
+        didSet {
+            if oldValue != selectedCycle { releaseCard(showFeedback: false) }
+        }
+    }
     var expandedTaskID: UUID?
     var detailDraft: RoutineInlineDraft?
     var creationSession: PeriodicTaskCreationSession?
     private(set) var persistedVisibleCycles: Set<PeriodicCycle>
+    // The list card only owns placement. Full-screen and creation drafts stay independent.
+    private(set) var heldTaskID: UUID? {
+        didSet {
+            // Opening and closing an unchanged card must not re-scan completion history.
+            if cachedList?.includesMovedCard == true { cachedList = nil }
+        }
+    }
+    private struct CardEdits {
+        let before: PeriodicTask
+        var after: PeriodicTask
+        var fields: Set<String> = []
+    }
+    @ObservationIgnored private var cardEdits: CardEdits?
+    private var pendingSchedules: [UUID: RoutineInlineDraft] = [:]
+    @ObservationIgnored private var scheduleWrites: [UUID: Task<Void, Never>] = [:]
     private var pendingCompletedTask: PeriodicTask?
     private var completingTaskIDs: Set<UUID> = []
     private var animatingCompletionTaskIDs: Set<UUID> = []
@@ -401,13 +533,21 @@ final class RoutinesViewModel {
         PeriodicCycle.allCases.filter { persistedVisibleCycles.contains($0) == false }
     }
 
-    var currentTasks: [PeriodicTask] {
-        sortedTasks(for: selectedCycle)
+    var currentList: RoutineCycleList {
+        // Keep observing inputs even on a cache hit. Only the selected cycle is retained.
+        let source = tasks
+        let date = referenceDate
+        let cycle = selectedCycle
+        let held = heldTaskID
+        if let cachedList, cachedList.cycle == cycle { return cachedList }
+        let list = RoutineCycleList(tasks: source, cycle: cycle, date: date, calendar: calendar, heldID: held)
+        cachedList = list
+        return list
     }
 
-    var nextDeferredTaskResumeDate: Date? {
-        tasks.compactMap(\.deferredUntil).filter { $0 > referenceDate }.min()
-    }
+    var currentTasks: [PeriodicTask] { currentList.rows }
+
+    var nextDeferredTaskResumeDate: Date? { currentList.nextResume }
 
     private func activeTasks(for cycle: PeriodicCycle, referenceDate: Date) -> [PeriodicTask] {
         tasks.filter {
@@ -474,14 +614,8 @@ final class RoutinesViewModel {
     }
 
     func sortedTasks(for cycle: PeriodicCycle) -> [PeriodicTask] {
-        let periodKey = PeriodicCycleCalculator.periodKey(for: cycle, date: referenceDate, calendar: calendar)
-        return activeTasks(for: cycle, referenceDate: referenceDate)
-            .sorted { lhs, rhs in
-                let lhsCompleted = lhs.isCompleted(forPeriodKey: periodKey)
-                let rhsCompleted = rhs.isCompleted(forPeriodKey: periodKey)
-                if lhsCompleted != rhsCompleted { return !lhsCompleted }
-                return lhs.sortOrder < rhs.sortOrder
-            }
+        if cycle == selectedCycle { return currentList.rows }
+        return RoutineCycleList(tasks: tasks, cycle: cycle, date: referenceDate, calendar: calendar).rows
     }
 
     func pendingCount(for cycle: PeriodicCycle) -> Int {
@@ -609,7 +743,7 @@ final class RoutinesViewModel {
     }
 
     func loadIfNeeded() async {
-        referenceDate = .now
+        refreshReferenceDate()
         guard loadState != .loading else {
             StartupTrace.mark("RoutinesViewModel.loadIfNeeded.coalesced")
             return
@@ -687,6 +821,7 @@ final class RoutinesViewModel {
     }
 
     func toggleCompletion(taskID: UUID) async {
+        await waitForSchedule(taskID)
         guard let spaceID = sessionStore.currentSpace?.id else { return }
         guard completingTaskIDs.contains(taskID) == false else { return }
         completingTaskIDs.insert(taskID)
@@ -791,6 +926,66 @@ final class RoutinesViewModel {
         animatingReopeningTaskIDs.contains(taskID)
     }
 
+    func holdCard(_ id: UUID) {
+        if heldTaskID != id {
+            cardEdits = nil
+            heldTaskID = id
+        }
+    }
+
+    func releaseCard(showFeedback: Bool) {
+        guard let id = heldTaskID else { return }
+        heldTaskID = nil
+        if showFeedback, !isAnimatingCompletion(taskID: id),
+           let task = tasks.first(where: { $0.id == id }), !isCompleted(task), let cardEdits {
+            updateFeedback = TaskUpdateFeedback(before: cardEdits.before, after: cardEdits.after,
+                                                including: cardEdits.fields)
+        }
+        cardEdits = nil
+    }
+
+    func inlineDraft(for task: PeriodicTask) -> RoutineInlineDraft {
+        pendingSchedules[task.id] ?? RoutineInlineDraft(task: task)
+    }
+
+    // Commit one final selection per sheet, never one write per wheel sample.
+    // A later edit can start before the previous reminder sync finishes.
+    func submitSchedule(_ draft: RoutineInlineDraft, for id: UUID) {
+        guard let space = sessionStore.currentSpace?.id, let actor = sessionStore.currentUser?.id,
+              let task = tasks.first(where: { $0.id == id }), task.spaceID == space,
+              canEditPeriodicTask(task), !isCompleted(task), !completingTaskIDs.contains(id),
+              expandedTaskID != id else { return }
+        let before = inlineDraft(for: task)
+        guard before.cycle != draft.cycle || before.reminderRules != draft.reminderRules else { return }
+        pendingSchedules[id] = draft
+        guard scheduleWrites[id] == nil else { return }
+        let generation = updateFeedbackGeneration
+        scheduleWrites[id] = Task { @MainActor in
+            defer {
+                pendingSchedules[id] = nil
+                scheduleWrites[id] = nil
+            }
+            while let next = pendingSchedules[id] {
+                guard sessionStore.currentSpace?.id == space, sessionStore.currentUser?.id == actor,
+                      let current = tasks.first(where: { $0.id == id }), current.spaceID == space,
+                      !isCompleted(current) else { return }
+                // Preserve the latest title and notes, including changes received while picking.
+                var update = PeriodicTaskDraft(task: current)
+                update.cycle = next.cycle
+                update.reminderRules = next.reminderRules
+                if update != PeriodicTaskDraft(task: current) {
+                    _ = await updateTask(taskID: id, draft: update,
+                                         allowsUpdateFeedback: generation == updateFeedbackGeneration)
+                }
+                if pendingSchedules[id] == next { break }
+            }
+        }
+    }
+
+    func waitForSchedule(_ id: UUID) async {
+        while let write = scheduleWrites[id] { await write.value }
+    }
+
     func toggleInlineDetail(_ taskID: UUID) async {
         if expandedTaskID == taskID {
             await collapseInlineDetail()
@@ -811,7 +1006,7 @@ final class RoutinesViewModel {
 
     @discardableResult
     func presentDetailForMorph(_ taskID: UUID) -> Bool {
-        guard expandedTaskID == nil,
+        guard expandedTaskID == nil, scheduleWrites[taskID] == nil, !completingTaskIDs.contains(taskID),
               let task = tasks.first(where: { $0.id == taskID }),
               isCompleted(task) == false
         else { return false }
@@ -834,13 +1029,7 @@ final class RoutinesViewModel {
     }
 
     func updateDraftCycle(_ cycle: PeriodicCycle) {
-        guard var draft = activeEditorDraft else { return }
-        draft.cycle = cycle
-        if let first = draft.reminderRules.first {
-            let normalized = Self.normalizedRule(first, for: cycle)
-            draft.reminderRules = normalized.isEmpty ? [] : [normalized]
-        }
-        replaceEditorDraft(draft)
+        mutateEditorDraft { $0.updateDraftCycle(cycle) }
     }
 
     func updateDraftReminderRule(_ rule: PeriodicReminderRule) {
@@ -848,39 +1037,23 @@ final class RoutinesViewModel {
     }
 
     func updateDraftTargetDay(_ timing: PeriodicReminderRule.Timing) {
-        mutateDraftRule { $0.timing = timing }
+        mutateEditorDraft { $0.updateDraftTargetDay(timing) }
     }
 
     func clearDraftTargetDay() {
-        mutateDraftRule { $0.timing = nil }
+        mutateEditorDraft { $0.clearDraftTargetDay() }
     }
 
     func updateDraftTargetTime(hour: Int, minute: Int) {
-        mutateDraftRule {
-            $0.hour = hour
-            $0.minute = minute
-        }
+        mutateEditorDraft { $0.updateDraftTargetTime(hour: hour, minute: minute) }
     }
 
     func clearDraftTargetTime() {
-        mutateDraftRule {
-            $0.hour = nil
-            $0.minute = nil
-            $0.reminderLeadMinutes = nil
-            $0.reminderDelivery = nil
-        }
+        mutateEditorDraft { $0.clearDraftTargetTime() }
     }
 
     func updateDraftReminder(leadMinutes: Int?) {
-        mutateDraftRule {
-            $0.reminderLeadMinutes = leadMinutes
-            if leadMinutes == nil {
-                $0.reminderDelivery = nil
-            } else if $0.reminderDelivery == nil {
-                // Compatibility-only field; the scheduler's global preference is authoritative.
-                $0.reminderDelivery = .notification
-            }
-        }
+        mutateEditorDraft { $0.updateDraftReminder(leadMinutes: leadMinutes) }
     }
 
     func hasUnsavedInlineChanges(for task: PeriodicTask) -> Bool {
@@ -890,14 +1063,6 @@ final class RoutinesViewModel {
 
     func clearDraftReminderRule() {
         mutateEditorDraft { $0.reminderRules = [] }
-    }
-
-    private func mutateDraftRule(_ mutation: (inout PeriodicReminderRule) -> Void) {
-        guard var draft = activeEditorDraft else { return }
-        var rule = draft.reminderRules.first ?? PeriodicReminderRule()
-        mutation(&rule)
-        draft.reminderRules = rule.isEmpty ? [] : [rule]
-        replaceEditorDraft(draft)
     }
 
     private func mutateEditorDraft(_ mutation: (inout RoutineInlineDraft) -> Void) {
@@ -1042,14 +1207,21 @@ final class RoutinesViewModel {
                 actorID: actorID,
                 draft: draft
             )
-            if let index = tasks.firstIndex(where: { $0.id == taskID }) {
-                tasks[index] = updated
-            }
+            guard sessionStore.currentSpace?.id == spaceID, sessionStore.currentUser?.id == actorID,
+                  let index = tasks.firstIndex(where: { $0.id == taskID }) else { return false }
+            tasks[index] = updated
             cacheCurrentTasks()
             loadState = .loaded
+            operationErrorMessage = nil
             if allowsUpdateFeedback, feedbackGeneration == updateFeedbackGeneration, let original,
                let feedback = TaskUpdateFeedback(before: original, after: updated) {
-                updateFeedback = feedback
+                if heldTaskID == taskID {
+                    if cardEdits == nil { cardEdits = CardEdits(before: original, after: updated) }
+                    cardEdits?.after = updated
+                    cardEdits?.fields.formUnion(feedback.changedFields)
+                } else {
+                    updateFeedback = feedback
+                }
             }
             return true
         } catch {
@@ -1085,6 +1257,7 @@ final class RoutinesViewModel {
     }
 
     private func deferTask(taskID: UUID, nextWorkday: Bool) async {
+        await waitForSchedule(taskID)
         guard let spaceID = sessionStore.currentSpace?.id else { return }
         let original = tasks.first { $0.id == taskID }
         let feedbackGeneration = updateFeedbackGeneration
@@ -1119,6 +1292,7 @@ final class RoutinesViewModel {
         taskID: UUID,
         removalAnimation: Animation? = nil
     ) async {
+        await waitForSchedule(taskID)
         guard let spaceID = sessionStore.currentSpace?.id,
               let actorID = sessionStore.currentUser?.id else { return }
         do {
@@ -1142,8 +1316,11 @@ final class RoutinesViewModel {
         }
     }
 
-    func refreshReferenceDate() {
-        referenceDate = .now
+    func refreshReferenceDate(at now: Date = .now) {
+        // Re-entering the same tab does not change a cycle or its countdown.
+        if let cachedList, now >= referenceDate, calendar.isDate(now, inSameDayAs: referenceDate),
+           now < (cachedList.nextResume ?? .distantFuture) { return }
+        referenceDate = now
     }
 
     static func defaultRule(for cycle: PeriodicCycle) -> PeriodicReminderRule {

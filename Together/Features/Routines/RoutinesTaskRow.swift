@@ -1,26 +1,5 @@
 import SwiftUI
 
-enum RoutineInlineFocusTarget: Hashable {
-    case title
-    case notes
-    case detail
-
-    func anchorID(for taskID: UUID) -> String {
-        switch self {
-        case .title: "routine-inline-title-\(taskID.uuidString)"
-        case .notes: "routine-inline-notes-\(taskID.uuidString)"
-        case .detail: "routine-inline-detail-\(taskID.uuidString)"
-        }
-    }
-
-    var scrollAnchor: UnitPoint {
-        switch self {
-        case .title: .center
-        case .notes, .detail: .center
-        }
-    }
-}
-
 enum RoutineInlineLayoutMetrics {
     static let actionSlotWidth: CGFloat = 28
     static let titleGap: CGFloat = AppTheme.spacing.sm
@@ -46,203 +25,101 @@ enum RoutineInlineLayoutMetrics {
 
 struct RoutinesTaskRow: View {
     let task: PeriodicTask
-    @Bindable var viewModel: RoutinesViewModel
+    let viewModel: RoutinesViewModel
+    let isCompleted: Bool
     let isAnimatingCompletion: Bool
     let isAnimatingReopening: Bool
-    let isDetailPresented: Bool
-    let isDetailExpanded: Bool
-    let isDetailCollapsing: Bool
-    let expansionMotion: TaskExpansionMotion
-    let cascadeRowCount: Int
-    let requestsInitialTitleFocus: Bool
-    let showsAttributeToolbar: Bool
-    let taskDetailTransition: Namespace.ID?
-    let inputCommitRequestRevision: UInt
-    let onOpenDetail: () -> Void
+    let expanded: Bool
+    let onToggleCard: () -> Void
+    let onEdit: () -> Void
     let onToggleCompletion: () -> Void
-    let onDismissDetail: () -> Void
-    let onInlineFocus: (RoutineInlineFocusTarget) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.taskMorphBackgroundTextOpacity) private var backgroundTextOpacity
-    @FocusState private var isTitleFocused: Bool
-    @FocusState private var isNotesFocused: Bool
-    @AccessibilityFocusState private var isTitleAccessibilityFocused: Bool
-    @State private var titleDraft = ""
-    @State private var notesDraft = ""
-    @State private var isEditingTitle = false
-    @State private var isCommittingTitle = false
-    @State private var isEditingNotes = false
-    @State private var isCommittingNotes = false
-    @State private var didRequestInitialTitleFocus = false
-
-    init(
-        task: PeriodicTask,
-        viewModel: RoutinesViewModel,
-        isAnimatingCompletion: Bool,
-        isAnimatingReopening: Bool,
-        isDetailPresented: Bool,
-        isDetailExpanded: Bool,
-        isDetailCollapsing: Bool,
-        expansionMotion: TaskExpansionMotion,
-        cascadeRowCount: Int,
-        requestsInitialTitleFocus: Bool,
-        showsAttributeToolbar: Bool = true,
-        taskDetailTransition: Namespace.ID? = nil,
-        inputCommitRequestRevision: UInt = 0,
-        onOpenDetail: @escaping () -> Void,
-        onToggleCompletion: @escaping () -> Void,
-        onDismissDetail: @escaping () -> Void,
-        onInlineFocus: @escaping (RoutineInlineFocusTarget) -> Void
-    ) {
-        self.task = task
-        _viewModel = Bindable(wrappedValue: viewModel)
-        self.isAnimatingCompletion = isAnimatingCompletion
-        self.isAnimatingReopening = isAnimatingReopening
-        self.isDetailPresented = isDetailPresented
-        self.isDetailExpanded = isDetailExpanded
-        self.isDetailCollapsing = isDetailCollapsing
-        self.expansionMotion = expansionMotion
-        self.cascadeRowCount = cascadeRowCount
-        self.requestsInitialTitleFocus = requestsInitialTitleFocus
-        self.showsAttributeToolbar = showsAttributeToolbar
-        self.taskDetailTransition = taskDetailTransition
-        self.inputCommitRequestRevision = inputCommitRequestRevision
-        self.onOpenDetail = onOpenDetail
-        self.onToggleCompletion = onToggleCompletion
-        self.onDismissDetail = onDismissDetail
-        self.onInlineFocus = onInlineFocus
-
-        let initialTitle = isDetailPresented
-            ? (viewModel.activeEditorDraft?.title ?? task.title)
-            : task.title
-        let initialNotes = isDetailPresented
-            ? (viewModel.activeEditorDraft?.notes ?? "")
-            : (task.notes ?? "")
-        _titleDraft = State(initialValue: initialTitle)
-        _notesDraft = State(initialValue: initialNotes)
-        _isEditingTitle = State(
-            initialValue: requestsInitialTitleFocus && isDetailPresented
-        )
-    }
-
-    private var isCompleted: Bool {
-        viewModel.isCompleted(task)
-    }
-
-    private var urgency: PeriodicTaskUrgency {
-        viewModel.urgencyState(task)
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            topRow
+            HStack(alignment: .taskTitleCenter, spacing: AppTheme.spacing.sm) {
+                completionButton
+                    .padding(.horizontal, -8)
+                    .alignmentGuide(.taskTitleCenter) { $0[VerticalAlignment.center] }
 
-            TaskMorphDisclosure(
-                progress: isDetailPresented ? expansionMotion.layoutProgress : 0,
-                isInteractive: isDetailExpanded
-            ) {
-                RoutinesInlineDetailView(
-                    task: task,
-                    viewModel: viewModel,
-                    isExpanded: isDetailExpanded,
-                    isCollapsing: isDetailCollapsing,
-                    cascadeElapsed: expansionMotion.cascadeElapsed(
-                        isCollapsing: isDetailCollapsing
-                    ),
-                    cascadeRowCount: cascadeRowCount,
-                    usesGlobalConfirmation: requestsInitialTitleFocus,
-                    showsAttributeToolbar: showsAttributeToolbar,
-                    onDismiss: onDismissDetail,
-                    onFocus: onInlineFocus
-                )
-                .id(RoutineInlineFocusTarget.detail.anchorID(for: task.id))
+                Button(action: onToggleCard) {
+                    titleStack
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(TaskRowTapStyle())
+                .disabled(isCompleted || isAnimatingCompletion || isAnimatingReopening)
+                .accessibilityHint(isCompleted ? "" : expanded ? "收起定期任务" : "展开定期任务")
+
+                if expanded {
+                    Button(action: onEdit) {
+                        TaskAttributeLabel(
+                            title: "编辑", isConfigured: true, actionIcon: .edit,
+                            usesContinuousCapsule: true, horizontalPadding: 10,
+                            isFocusForeground: true, usesLightweightBackground: true
+                        )
+                    }
+                    .buttonStyle(TaskMorphAttributeButtonStyle())
+                    .fixedSize()
+                    .alignmentGuide(.taskTitleCenter) { $0[VerticalAlignment.center] }
+                    .accessibilityLabel("编辑定期任务")
+                    .accessibilityIdentifier("together.routines.edit")
+                    .transition(reduceMotion ? .identity : .todoDisclosure())
+                }
             }
-            .padding(
-                .top,
-                expansionMotion == .navigationDetail
-                    ? AppTheme.spacing.sm
-                    : -RoutineInlineLayoutMetrics.detailTitleOverlap
-            )
-        }
-        .onAppear {
-            titleDraft = draftTitle
-            notesDraft = visibleNotes
-        }
-        .task {
-            guard requestsInitialTitleFocus,
-                  didRequestInitialTitleFocus == false
-            else { return }
-            didRequestInitialTitleFocus = true
-            await Task.yield()
-            guard Task.isCancelled == false, isDetailPresented else { return }
-            onInlineFocus(.title)
-            isTitleFocused = true
-        }
-        .onChange(of: inputCommitRequestRevision) { _, revision in
-            guard revision > 0 else { return }
-            commitTitleAfterFocusUpdate()
-            commitNotesAfterFocusUpdate()
-        }
-        .onChange(of: draftTitle) { _, title in
-            guard isTitleFocused == false, isEditingTitle == false else { return }
-            titleDraft = title
-        }
-        .onChange(of: visibleNotes) { _, notes in
-            guard isNotesFocused == false, isEditingNotes == false else { return }
-            notesDraft = notes
-        }
-        .onChange(of: isDetailExpanded) { _, expanded in
-            guard expanded == false else { return }
-            if isEditingTitle || isTitleFocused {
-                commitTitleAfterFocusUpdate()
+            VStack(spacing: 0) {
+                if expanded {
+                    PeriodicTaskAttributeFooter(
+                        task: task, viewModel: viewModel, isExpanded: true,
+                        allowsZoomTransition: true, savesInline: true
+                    )
+                    .padding(.top, AppTheme.hierarchy.spacing.inline)
+                    .transition(reduceMotion ? .identity : .todoDisclosure(footer: true))
+                }
             }
-            if isEditingNotes || isNotesFocused {
-                commitNotesAfterFocusUpdate()
+            .transaction(value: expanded) { transaction in
+                guard !reduceMotion, !transaction.disablesAnimations, transaction.animation != nil else { return }
+                transaction.animation = TodoDisclosureMotion.footerAnimation(opening: expanded, subtaskCount: 0)
             }
+            .modifier(TodoDisclosureMask(expanded: expanded))
         }
-        .onChange(of: isDetailPresented) { wasPresented, isPresented in
-            guard wasPresented, isPresented == false else { return }
-            Task { @MainActor in
-                await Task.yield()
-                isTitleAccessibilityFocused = true
+    }
+
+    private var titleStack: some View {
+        let display = RoutineTaskDisplayText.text(for: task, isCompleted: isCompleted)
+        let focused = expanded && colorScheme == .light
+        return VStack(alignment: .leading, spacing: AppTheme.hierarchy.spacing.inline) {
+            Text(task.title)
+                .font(AppTheme.typography.hierarchy(.primary, weight: .semibold))
+                .foregroundStyle(focused ? AppTheme.colors.taskFocusTitle
+                                 : isCompleted ? AppTheme.colors.body.opacity(0.45) : AppTheme.colors.title)
+                .lineLimit(expanded || dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                .fixedSize(horizontal: false, vertical: true)
+                .alignmentGuide(.taskTitleCenter) { $0[VerticalAlignment.center] }
+
+            if display.hasNotes {
+                subtitle(display.primarySubtitle)
+            }
+            if !expanded {
+                if !display.hasNotes {
+                    subtitle(display.primarySubtitle).transition(reduceMotion ? .identity : .todoSummary)
+                } else if let property = display.propertyText {
+                    subtitle(property).transition(reduceMotion ? .identity : .todoSummary)
+                }
             }
         }
     }
 
-    private var topRow: some View {
-        HStack(alignment: .taskTitleCenter, spacing: AppTheme.spacing.sm) {
-            completionButton
-                .padding(.horizontal, -8)
-                .alignmentGuide(.taskTitleCenter) { dimensions in
-                    dimensions[VerticalAlignment.center]
-                }
-
-            ZStack(alignment: .topLeading) {
-                stableTitleStack
-
-                if isDetailPresented == false, isCompleted == false {
-                    Button {
-                        onOpenDetail()
-                    } label: {
-                        Color.clear
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(TaskRowTapStyle())
-                    .accessibilityFocused($isTitleAccessibilityFocused)
-                    .accessibilityLabel("展开定期任务")
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .scaleEffect(expansionMotion.identityScale, anchor: .topLeading)
-        .offset(
-            x: expansionMotion.identityOffsetX,
-            y: expansionMotion.identityOffsetY
-        )
+    private func subtitle(_ text: String) -> some View {
+        Text(text)
+            .font(AppTheme.typography.hierarchy(.supporting, weight: .medium))
+            .foregroundStyle(expanded && colorScheme == .light ? AppTheme.colors.taskFocusBody
+                             : AppTheme.colors.body.opacity(isCompleted ? 0.4 : 0.74))
+            .lineLimit(expanded ? nil : 2)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var completionButton: some View {
@@ -263,682 +140,6 @@ struct RoutinesTaskRow: View {
         .accessibilityLabel(isCompleted ? "标记为未完成" : "完成定期任务")
     }
 
-    @ViewBuilder
-    private var stableTitleStack: some View {
-        VStack(alignment: .leading, spacing: AppTheme.hierarchy.spacing.inline) {
-            Group {
-                if isDetailPresented, isEditingTitle {
-                    expandedTitleEditor
-                } else {
-                    Button {
-                        if isDetailPresented {
-                            beginTitleEditing()
-                        } else {
-                            onOpenDetail()
-                        }
-                    } label: {
-                        Group {
-                            if isDetailPresented {
-                                TaskMorphInterpolatedHeightRegion(
-                                    progress: expansionMotion.layoutProgress,
-                                    compact: { titleText(draftTitle, lineLimit: 2) },
-                                    expanded: { titleText(draftTitle, lineLimit: nil) },
-                                    visible: { titleText(draftTitle, lineLimit: nil) }
-                                )
-                            } else {
-                                titleText(task.title, lineLimit: 2)
-                            }
-                        }
-                        .frame(
-                            maxWidth: isDetailPresented ? .infinity : nil,
-                            alignment: .leading
-                        )
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .allowsHitTesting(isDetailPresented)
-                    .accessibilityHidden(isDetailPresented == false)
-                    .accessibilityLabel("编辑定期任务标题")
-                }
-            }
-            if isDetailPresented {
-                TaskMorphMeasuredRegion(
-                    progress: expansionMotion.compactHeightProgress,
-                    isInteractive: false
-                ) {
-                    VStack(alignment: .leading, spacing: AppTheme.hierarchy.spacing.inline) {
-                        subtitleText(rowDisplayText.primarySubtitle)
-                        if let propertyText = rowDisplayText.propertyText {
-                            subtitleText(propertyText)
-                        }
-                    }
-                    .opacity(expansionMotion.collapsedOpacity)
-                }
-            } else {
-                VStack(alignment: .leading, spacing: AppTheme.hierarchy.spacing.inline) {
-                    subtitleText(rowDisplayText.primarySubtitle)
-                    if let propertyText = rowDisplayText.propertyText {
-                        subtitleText(propertyText)
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: isDetailPresented ? .infinity : nil, alignment: .leading)
-        .opacity(backgroundTextOpacity)
-        .taskDetailMatchedTransitionSource(
-            .periodic(task.id),
-            in: taskDetailTransition,
-            isEnabled: isDetailPresented == false
-        )
-    }
-
-    @ViewBuilder
-    private var subtitleContent: some View {
-        if isEditingNotes {
-            HStack(alignment: .center, spacing: AppTheme.spacing.sm) {
-                TextField("添加备注", text: $notesDraft, axis: .vertical)
-                    .font(AppTheme.typography.sized(15, weight: .medium))
-                    .foregroundStyle(subtitleColor)
-                    .lineLimit(1...4)
-                    .textInputAutocapitalization(.sentences)
-                    .focused($isNotesFocused)
-                    .id(RoutineInlineFocusTarget.notes.anchorID(for: task.id))
-                    .onChange(of: isNotesFocused) { _, focused in
-                        if focused {
-                            onInlineFocus(.notes)
-                        } else if isEditingNotes, isCommittingNotes == false {
-                            commitNotesAfterFocusUpdate()
-                        }
-                    }
-
-                if requestsInitialTitleFocus == false {
-                    inlineSaveButton(accessibilityLabel: "保存定期任务备注") {
-                        commitNotesAfterFocusUpdate()
-                    }
-                }
-            }
-        } else if visibleNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
-            Button(action: beginNotesEditing) {
-                subtitleText(rowDisplayText.primarySubtitle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("编辑定期任务备注")
-        } else {
-            subtitleText(rowDisplayText.primarySubtitle)
-        }
-    }
-
-    private func subtitleText(_ text: String) -> some View {
-        Text(text)
-            .font(AppTheme.typography.hierarchy(.supporting, weight: .medium))
-            .foregroundStyle(subtitleColor)
-            .lineLimit(2)
-    }
-
-    private var rowDisplayText: RoutineTaskDisplayText {
-        let trimmedNotes = visibleNotes.trimmingCharacters(in: .whitespacesAndNewlines)
-        let note = trimmedNotes.isEmpty ? nil : trimmedNotes
-        let target = visibleTargetText
-        return RoutineTaskDisplayText(
-            primarySubtitle: note ?? (target.isEmpty ? (isCompleted ? "已完成" : "进行中") : target),
-            propertyText: note != nil && target.isEmpty == false ? target : nil
-        )
-    }
-
-    private var visibleNotes: String {
-        isDetailPresented ? (viewModel.activeEditorDraft?.notes ?? "") : (task.notes ?? "")
-    }
-
-    private var visibleTargetText: String {
-        guard isDetailPresented, let draft = viewModel.activeEditorDraft else {
-            return RoutineTaskPropertyText.text(for: task)
-        }
-        guard let rule = draft.reminderRules.first else { return "" }
-        return RoutineTaskPropertyText.text(for: rule, cycle: draft.cycle)
-    }
-
-    private func titleText(_ title: String, lineLimit: Int?) -> some View {
-        Text(title)
-            .font(AppTheme.typography.hierarchy(.primary, weight: .semibold))
-            .foregroundStyle(titleColor)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : lineLimit)
-            .fixedSize(horizontal: false, vertical: true)
-            .alignmentGuide(.taskTitleCenter) { dimensions in
-                dimensions[VerticalAlignment.center]
-            }
-    }
-
-    private var expandedTitleEditor: some View {
-        HStack(alignment: .center, spacing: AppTheme.spacing.sm) {
-            TextField(
-                "定期任务标题",
-                text: $titleDraft,
-                axis: .vertical
-            )
-                .font(AppTheme.typography.hierarchy(.primary, weight: .semibold))
-                .foregroundStyle(titleColor)
-                .textInputAutocapitalization(.sentences)
-                .submitLabel(.done)
-                .lineLimit(1...4)
-                .focused($isTitleFocused)
-                .onChange(of: titleDraft) { _, title in
-                    guard isDetailPresented else { return }
-                    viewModel.updateDraftTitle(title)
-                }
-                .onSubmit {
-                    commitTitleAfterFocusUpdate()
-                }
-                .id(RoutineInlineFocusTarget.title.anchorID(for: task.id))
-                .onChange(of: isTitleFocused) { _, focused in
-                    if focused {
-                        onInlineFocus(.title)
-                    } else if isEditingTitle, isCommittingTitle == false {
-                        commitTitleAfterFocusUpdate()
-                    }
-                }
-
-            if requestsInitialTitleFocus == false {
-                inlineSaveButton(accessibilityLabel: "保存定期任务标题") {
-                    commitTitleAfterFocusUpdate()
-                }
-            }
-        }
-    }
-
-    private func beginTitleEditing() {
-        titleDraft = draftTitle
-        isEditingTitle = true
-        onInlineFocus(.title)
-        Task { @MainActor in
-            await Task.yield()
-            isTitleFocused = true
-        }
-    }
-
-    private func commitTitleAfterFocusUpdate(then action: (() -> Void)? = nil) {
-        guard isEditingTitle || isTitleFocused else {
-            action?()
-            return
-        }
-        isCommittingTitle = true
-        Task { @MainActor in
-            titleDraft = TextInputSnapshotReader.resolvedText(fallback: titleDraft)
-            isTitleFocused = false
-            await Task.yield()
-            let trimmed = titleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty == false {
-                viewModel.updateDraftTitle(trimmed)
-                titleDraft = trimmed
-            } else {
-                titleDraft = draftTitle
-            }
-            isEditingTitle = false
-            isCommittingTitle = false
-            action?()
-        }
-    }
-
-    private func beginNotesEditing() {
-        notesDraft = visibleNotes
-        isEditingNotes = true
-        onInlineFocus(.notes)
-        Task { @MainActor in
-            await Task.yield()
-            isNotesFocused = true
-        }
-    }
-
-    private func commitNotesAfterFocusUpdate() {
-        guard isEditingNotes || isNotesFocused else { return }
-        guard isCommittingNotes == false else { return }
-        isCommittingNotes = true
-        Task { @MainActor in
-            notesDraft = TextInputSnapshotReader.resolvedText(fallback: notesDraft)
-            isNotesFocused = false
-            await Task.yield()
-            viewModel.updateDraftNotes(notesDraft)
-            isEditingNotes = false
-            isCommittingNotes = false
-        }
-    }
-
-    private func inlineSaveButton(
-        accessibilityLabel: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Label("保存", systemImage: "checkmark")
-                .font(AppTheme.typography.sized(12, weight: .bold))
-                .foregroundStyle(AppTheme.colors.sky)
-                .frame(minWidth: 54, minHeight: 36)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel)
-    }
-
-    private var draftTitle: String {
-        isDetailPresented ? (viewModel.activeEditorDraft?.title ?? task.title) : task.title
-    }
-
-    private var subtitleColor: Color {
-        if isDetailPresented, colorScheme == .light, isCompleted == false {
-            return AppTheme.colors.taskFocusBody
-        }
-        return AppTheme.colors.body.opacity(isCompleted ? 0.4 : 0.74)
-    }
-
-    private var titleColor: Color {
-        if isDetailPresented, colorScheme == .light, isCompleted == false {
-            return AppTheme.colors.taskFocusTitle
-        }
-        return isCompleted ? AppTheme.colors.body.opacity(0.45) : AppTheme.colors.title
-    }
-
-}
-
-private struct RoutinesInlineDetailView: View {
-    let task: PeriodicTask
-    @Bindable var viewModel: RoutinesViewModel
-    let isExpanded: Bool
-    let isCollapsing: Bool
-    let cascadeElapsed: TimeInterval
-    let cascadeRowCount: Int
-    let usesGlobalConfirmation: Bool
-    let showsAttributeToolbar: Bool
-    let onDismiss: () -> Void
-    let onFocus: (RoutineInlineFocusTarget) -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var notesDraft = ""
-    @State private var isEditingNotes = false
-    @State private var isCommittingNotes = false
-    @FocusState private var isNotesFocused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: RoutineInlineLayoutMetrics.detailVerticalSpacing) {
-            notesControl
-                .taskMorphCascade(
-                    elapsed: cascadeElapsed,
-                    index: 0,
-                    rowCount: cascadeRowCount,
-                    isCollapsing: isCollapsing
-                )
-            if showsAttributeToolbar {
-                attributeToolbar
-                    .padding(.top, -RoutineInlineLayoutMetrics.attributeTopOverlap)
-                    .taskMorphCascade(
-                        elapsed: cascadeElapsed,
-                        index: 1,
-                        rowCount: cascadeRowCount,
-                        isCollapsing: isCollapsing
-                    )
-            }
-        }
-        .padding(.top, RoutineInlineLayoutMetrics.detailTopPadding)
-        .padding(.bottom, RoutineInlineLayoutMetrics.detailBottomPadding)
-        .onAppear { notesDraft = viewModel.activeEditorDraft?.notes ?? task.notes ?? "" }
-        .onChange(of: isExpanded) { _, expanded in
-            guard expanded == false, isEditingNotes else { return }
-            commitNotes()
-        }
-        .accessibilityAction(named: "收起定期任务详情") {
-            onDismiss()
-        }
-    }
-
-    @ViewBuilder
-    private var notesControl: some View {
-        HStack(spacing: RoutineInlineLayoutMetrics.titleGap) {
-            Image(systemName: notesIcon)
-                .font(AppTheme.typography.sized(14, weight: .semibold))
-                .foregroundStyle(AppTheme.colors.body.opacity(notesTitle == "添加备注" ? 0.68 : 0.76))
-                .frame(
-                    width: RoutineInlineLayoutMetrics.actionSlotWidth,
-                    height: RoutineInlineLayoutMetrics.compactRowMinHeight
-                )
-
-            if isEditingNotes {
-                TextField("添加备注", text: $notesDraft, axis: .vertical)
-                    .font(AppTheme.typography.scaled(14, weight: .medium, relativeTo: .subheadline))
-                    .foregroundStyle(taskFocusBodyColor)
-                    .lineLimit(1...4)
-                    .focused($isNotesFocused)
-                    .submitLabel(.done)
-                    .onSubmit(commitNotes)
-                    .onChange(of: notesDraft) { _, notes in
-                        guard isEditingNotes else { return }
-                        viewModel.updateDraftNotes(notes)
-                    }
-
-                if usesGlobalConfirmation == false {
-                    Button("确认", action: commitNotes)
-                        .font(AppTheme.typography.sized(13, weight: .semibold))
-                        .foregroundStyle(AppTheme.colors.sky)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .padding(.vertical, -6)
-                        .buttonStyle(.plain)
-                }
-            } else {
-                Button {
-                    HomeInteractionFeedback.selection()
-                    notesDraft = viewModel.activeEditorDraft?.notes ?? task.notes ?? ""
-                    isEditingNotes = true
-                    onFocus(.notes)
-                    Task { @MainActor in
-                        await Task.yield()
-                        isNotesFocused = true
-                    }
-                } label: {
-                    Text(notesTitle)
-                        .font(AppTheme.typography.sized(15, weight: .medium))
-                        .foregroundStyle(notesTextColor)
-                        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .frame(minHeight: 44)
-                .padding(.vertical, -6)
-                .buttonStyle(.plain)
-                .accessibilityLabel(notesTitle == "添加备注" ? "添加备注" : "编辑备注")
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: RoutineInlineLayoutMetrics.compactRowMinHeight)
-    }
-
-    private var notesTitle: String {
-        let notes = viewModel.activeEditorDraft?.notes ?? task.notes ?? ""
-        let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "添加备注" : trimmed
-    }
-
-    private var notesIcon: String {
-        notesTitle == "添加备注" ? "plus" : "note.text"
-    }
-
-    private var taskFocusBodyColor: Color {
-        colorScheme == .light ? AppTheme.colors.taskFocusBody : AppTheme.colors.title
-    }
-
-    private var notesTextColor: Color {
-        guard colorScheme == .light else {
-            return AppTheme.colors.body.opacity(notesTitle == "添加备注" ? 0.72 : 0.82)
-        }
-        return notesTitle == "添加备注"
-            ? AppTheme.colors.taskFocusPlaceholder
-            : AppTheme.colors.taskFocusBody
-    }
-
-    private func commitNotes() {
-        guard isEditingNotes, isCommittingNotes == false else { return }
-        isCommittingNotes = true
-        notesDraft = TextInputSnapshotReader.resolvedText(fallback: notesDraft)
-        isNotesFocused = false
-        viewModel.updateDraftNotes(notesDraft)
-        isEditingNotes = false
-        isCommittingNotes = false
-    }
-
-    private var attributeToolbar: some View {
-        TaskAttributeAdaptiveRail {
-            attributeToolbarControls
-        }
-        .padding(.leading, RoutineInlineLayoutMetrics.attributeLeadingInset)
-    }
-
-    @ViewBuilder
-    private var attributeToolbarControls: some View {
-        cycleMenu
-        targetDayControl
-        targetTimeControl
-        reminderMenu
-    }
-
-    private var reminderMenu: some View {
-        Menu {
-            Button {
-                viewModel.updateDraftReminder(leadMinutes: nil)
-            } label: {
-                if currentRule?.hasReminder == true {
-                    Text("关闭提醒")
-                } else {
-                    Label("关闭提醒", systemImage: "checkmark")
-                }
-            }
-
-            Divider()
-            reminderOption("准时", minutes: 0)
-            reminderOption("提前 5 分钟", minutes: 5)
-            reminderOption("提前 15 分钟", minutes: 15)
-            reminderOption("提前 30 分钟", minutes: 30)
-            reminderOption("提前 1 小时", minutes: 60)
-            reminderOption("提前 1 天", minutes: 1_440)
-
-        } label: {
-            settingMenuLabel(
-                icon: "bell",
-                title: reminderTitle,
-                isConfigured: currentRule?.hasReminder == true
-            )
-        }
-        .buttonStyle(.plain)
-        .disabled(currentRule?.hasCompleteTarget(for: draftCycle) != true)
-        .accessibilityLabel("定期任务提醒，当前为\(reminderTitle)")
-    }
-
-    private func reminderOption(_ title: String, minutes: Int) -> some View {
-        Button {
-            viewModel.updateDraftReminder(leadMinutes: minutes)
-        } label: {
-            if currentRule?.reminderLeadMinutes == minutes {
-                Label(title, systemImage: "checkmark")
-            } else {
-                Text(title)
-            }
-        }
-    }
-
-    private var cycleMenu: some View {
-        Menu {
-            ForEach(PeriodicCycle.allCases, id: \.self) { cycle in
-                Button {
-                    viewModel.updateDraftCycle(cycle)
-                } label: {
-                    if draftCycle == cycle {
-                        Label(cycle.title, systemImage: "checkmark")
-                    } else {
-                        Text(cycle.title)
-                    }
-                }
-            }
-        } label: {
-            settingMenuLabel(
-                icon: "arrow.triangle.2.circlepath",
-                title: draftCycle.title,
-                isConfigured: true
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("定期任务维度，当前为\(draftCycle.title)")
-    }
-
-    @ViewBuilder
-    private var targetDayControl: some View {
-        if draftCycle == .daily {
-            settingLabel(icon: "calendar", title: "每天", isConfigured: true)
-        } else {
-            Menu {
-                targetDayOptions(for: draftCycle)
-                if currentRule?.hasTargetDay == true {
-                    Divider()
-                    Button("清除目标日", role: .destructive) {
-                        viewModel.clearDraftTargetDay()
-                    }
-                }
-            } label: {
-                settingMenuLabel(
-                    icon: "calendar",
-                    title: targetDayTitle,
-                    isConfigured: currentRule?.hasTargetDay == true
-                )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("目标日期，当前为\(targetDayTitle)")
-        }
-    }
-
-    @ViewBuilder
-    private var targetTimeControl: some View {
-        InlineTimePickerControl(
-            selection: currentRule?.hasTargetTime == true ? timeDate : nil,
-            fallbackSelection: .now,
-            fillsAvailableWidth: false,
-            onCommit: { value in
-                if let value {
-                    updateDraftTime(value)
-                } else {
-                    viewModel.clearDraftTargetTime()
-                }
-            }
-        )
-    }
-
-    private func settingLabel(icon: String, title: String, isConfigured: Bool) -> some View {
-        TaskAttributeLabel(
-            icon: icon,
-            title: title,
-            isConfigured: isConfigured,
-            usesContinuousCapsule: true,
-            horizontalPadding: 8,
-            isFocusForeground: true,
-            fillsAvailableWidth: false
-        )
-    }
-
-    private func settingMenuLabel(icon: String, title: String, isConfigured: Bool) -> some View {
-        TaskAttributeLabel(
-            icon: icon,
-            title: title,
-            isConfigured: isConfigured,
-            usesContinuousCapsule: true,
-            horizontalPadding: 8,
-            isFocusForeground: true,
-            fillsAvailableWidth: false
-        )
-    }
-
-    @ViewBuilder
-    private func targetDayOptions(for cycle: PeriodicCycle) -> some View {
-        switch cycle {
-        case .daily:
-            targetDayOption("每天", timing: .dayOfPeriod(1))
-        case .weekly:
-            ForEach(1...7, id: \.self) { day in
-                targetDayOption(
-                    RoutineTargetText.weekdayText(for: day),
-                    timing: .dayOfPeriod(day)
-                )
-            }
-        case .monthly:
-            ForEach([1, 5, 10, 15, 20, 25, 31], id: \.self) { day in
-                targetDayOption(
-                    day == 31 ? "最后一天" : "\(day) 号",
-                    timing: .dayOfPeriod(day)
-                )
-            }
-        case .quarterly:
-            targetDayOption("第 1 天", timing: .dayOfPeriod(1))
-            targetDayOption("第 30 天", timing: .dayOfPeriod(30))
-            targetDayOption("结束前 14 天", timing: .daysBeforeEnd(14))
-        case .yearly:
-            targetDayOption("第 1 天", timing: .dayOfPeriod(1))
-            targetDayOption("第 180 天", timing: .dayOfPeriod(180))
-            targetDayOption("结束前 30 天", timing: .daysBeforeEnd(30))
-        }
-    }
-
-    private func targetDayOption(
-        _ title: String,
-        timing: PeriodicReminderRule.Timing
-    ) -> some View {
-        Button {
-            viewModel.updateDraftTargetDay(timing)
-        } label: {
-            if currentRule?.timing == timing {
-                Label(title, systemImage: "checkmark")
-            } else {
-                Text(title)
-            }
-        }
-    }
-
-    private var draftCycle: PeriodicCycle {
-        viewModel.activeEditorDraft?.cycle ?? task.cycle
-    }
-
-    private var currentRule: PeriodicReminderRule? {
-        viewModel.activeEditorDraft?.reminderRules.first
-    }
-
-    private var targetDayTitle: String {
-        guard let timing = currentRule?.timing else { return "目标日" }
-        switch draftCycle {
-        case .daily:
-            return "每天"
-        case .weekly:
-            if case .dayOfPeriod(let day) = timing {
-                return RoutineTargetText.weekdayText(for: day)
-            }
-            return "目标日"
-        case .monthly:
-            switch timing {
-            case .dayOfPeriod(let day) where day >= 31: return "最后一天"
-            case .dayOfPeriod(let day): return "\(day)号"
-            case .businessDayOfPeriod(let day): return "第\(day)工作日"
-            case .daysBeforeEnd(1): return "最后一天"
-            case .daysBeforeEnd(let days): return "提前\(days)天"
-            case .weekdayOfMonth(let ordinal, let weekday):
-                return "\(ordinal.title)\(RoutineTargetText.absoluteWeekdayText(for: weekday))"
-            case .lastBusinessDay: return "最后工作日"
-            }
-        case .quarterly, .yearly:
-            switch timing {
-            case .dayOfPeriod(let day): return "第\(day)天"
-            case .businessDayOfPeriod(let day): return "第\(day)工作日"
-            case .daysBeforeEnd(1): return "最后一天"
-            case .daysBeforeEnd(let days): return "提前\(days)天"
-            case .lastBusinessDay: return "最后工作日"
-            case .weekdayOfMonth: return "目标日"
-            }
-        }
-    }
-
-    private var reminderTitle: String {
-        guard let rule = currentRule, rule.hasReminder else { return "提醒" }
-        guard let minutes = rule.reminderLeadMinutes else { return "提醒" }
-        switch minutes {
-        case 0: return "准时"
-        case 5: return "提前5分"
-        case 15: return "提前15分"
-        case 30: return "提前30分"
-        case 60: return "提前1时"
-        case 1_440: return "提前1天"
-        default: return "提醒"
-        }
-    }
-
-    private var timeDate: Date {
-        Calendar.current.date(
-            from: DateComponents(hour: currentRule?.hour, minute: currentRule?.minute)
-        ) ?? .now
-    }
-
-    private func updateDraftTime(_ date: Date) {
-        let components = Calendar.current.dateComponents([.hour, .minute], from: date)
-        guard let hour = components.hour, let minute = components.minute else { return }
-        viewModel.updateDraftTargetTime(hour: hour, minute: minute)
-    }
 }
 
 struct PeriodicTaskAttributeFooter: View {
@@ -946,6 +147,10 @@ struct PeriodicTaskAttributeFooter: View {
     @Bindable var viewModel: RoutinesViewModel
     let isExpanded: Bool
     let allowsZoomTransition: Bool
+    var savesInline = false
+
+    @State private var sheetDraft: RoutineInlineDraft?
+    @State private var originalDraft: RoutineInlineDraft?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var attributeTransition
@@ -958,8 +163,8 @@ struct PeriodicTaskAttributeFooter: View {
         expandedControls
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .allowsHitTesting(isExpanded)
-            .sheet(item: $attributeSheetPresentation, onDismiss: triggerAttributeIconEffects) { presentation in
-                PeriodicTaskAttributeSheet(task: task, viewModel: viewModel, source: presentation.source)
+            .sheet(item: $attributeSheetPresentation, onDismiss: finishPicking) { presentation in
+                PeriodicTaskAttributeSheet(draft: selection, source: presentation.source)
                     .taskAttributeEditorNavigationTransition(
                         from: presentation.source,
                         in: attributeTransition,
@@ -996,7 +201,7 @@ struct PeriodicTaskAttributeFooter: View {
             accessibilityLabel: "目标日，当前为\(PeriodicTaskAttributeText.targetDayTitle(cycle: cycle, rule: rule))"
         )
         .taskAttributeClearMenu("清除目标日", isEnabled: cycle != .daily && rule?.hasTargetDay == true) {
-            viewModel.clearDraftTargetDay()
+            change { $0.clearDraftTargetDay() }
         }
         attributeButton(
             title: PeriodicTaskAttributeText.targetTimeTitle(rule: rule),
@@ -1009,7 +214,7 @@ struct PeriodicTaskAttributeFooter: View {
             iconEffectTrigger: timeIconEffectTrigger
         )
         .taskAttributeClearMenu("清除时间", isEnabled: rule?.hasTargetTime == true) {
-            viewModel.clearDraftTargetTime()
+            change { $0.clearDraftTargetTime() }
         }
         attributeButton(
             title: PeriodicTaskAttributeText.reminderTitle(rule: rule),
@@ -1022,7 +227,7 @@ struct PeriodicTaskAttributeFooter: View {
             iconEffectTrigger: reminderIconEffectTrigger
         )
         .taskAttributeClearMenu("清除提醒", isEnabled: rule?.hasReminder == true) {
-            viewModel.updateDraftReminder(leadMinutes: nil)
+            change { $0.updateDraftReminder(leadMinutes: nil) }
         }
     }
 
@@ -1038,6 +243,11 @@ struct PeriodicTaskAttributeFooter: View {
     ) -> some View {
         Button {
             HomeInteractionFeedback.selection()
+            if savesInline {
+                let base = viewModel.inlineDraft(for: task)
+                originalDraft = base
+                sheetDraft = base
+            }
             initialAttributeRule = rule
             attributeSheetPresentation = TaskAttributeEditorTransitionPresentation(
                 source: transitionSource,
@@ -1067,13 +277,36 @@ struct PeriodicTaskAttributeFooter: View {
         .accessibilityHint("轻点编辑定期任务属性")
     }
 
-    private var cycle: PeriodicCycle {
-        viewModel.activeEditorDraft?.cycle ?? task.cycle
+    private var selection: Binding<RoutineInlineDraft> {
+        Binding(
+            get: {
+                if savesInline { return sheetDraft ?? viewModel.inlineDraft(for: task) }
+                return viewModel.detailDraft ?? RoutineInlineDraft(task: task)
+            },
+            set: { draft in
+                if savesInline { sheetDraft = draft }
+                else if viewModel.expandedTaskID == task.id { viewModel.detailDraft = draft }
+            }
+        )
     }
 
-    private var rule: PeriodicReminderRule? {
-        if let draft = viewModel.activeEditorDraft { return draft.reminderRules.first }
-        return task.reminderRules.first
+    private var cycle: PeriodicCycle { selection.wrappedValue.cycle }
+    private var rule: PeriodicReminderRule? { selection.wrappedValue.reminderRules.first }
+
+    private func change(_ mutation: (inout RoutineInlineDraft) -> Void) {
+        var next = selection.wrappedValue
+        mutation(&next)
+        if savesInline { viewModel.submitSchedule(next, for: task.id) }
+        else { selection.wrappedValue = next }
+    }
+
+    private func finishPicking() {
+        triggerAttributeIconEffects()
+        if savesInline, let sheetDraft, sheetDraft != originalDraft {
+            viewModel.submitSchedule(sheetDraft, for: task.id)
+        }
+        sheetDraft = nil
+        originalDraft = nil
     }
 
     private func triggerAttributeIconEffects() {

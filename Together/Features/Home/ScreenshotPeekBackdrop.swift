@@ -174,7 +174,6 @@ final class ScreenshotTileRegistry {
     // Attachments are immutable for a task. Keep only small, discardable gallery images.
     @ObservationIgnored private var aspects: [UUID: CGFloat] = [:]
     @ObservationIgnored private var edges: [UUID: ScreenshotEdge] = [:]
-    private let thumbnails = NSCache<NSData, UIImage>()
     private let previews = NSCache<NSUUID, Preview>()
 
     private final class Preview {
@@ -190,8 +189,6 @@ final class ScreenshotTileRegistry {
     }
 
     init() {
-        thumbnails.countLimit = 128
-        thumbnails.totalCostLimit = 8 * 1024 * 1024
         previews.countLimit = 24
         previews.totalCostLimit = 20 * 1024 * 1024
     }
@@ -209,13 +206,6 @@ final class ScreenshotTileRegistry {
 
     func edge(for id: UUID) -> ScreenshotEdge? { edges[id] }
 
-    func thumbnail(_ data: Data) -> UIImage? {
-        if let image = thumbnails.object(forKey: data as NSData) { return image }
-        guard let image = UIImage(data: data) else { return nil }
-        thumbnails.setObject(image, forKey: data as NSData, cost: data.count + imageCost(image))
-        return image
-    }
-
     func preview(for id: UUID, pixels: CGSize, thumbnail: Data) -> UIImage? {
         guard let preview = previews.object(forKey: id as NSUUID),
               preview.pixels == pixels, preview.thumbnail == thumbnail else { return nil }
@@ -225,12 +215,7 @@ final class ScreenshotTileRegistry {
     func storePreview(_ image: UIImage, for id: UUID, pixels: CGSize, thumbnail: Data, edge: ScreenshotEdge) {
         edges[id] = edge
         let preview = Preview(pixels: pixels, thumbnail: thumbnail, image: image)
-        previews.setObject(preview, forKey: id as NSUUID, cost: thumbnail.count + imageCost(image))
-    }
-
-    private func imageCost(_ image: UIImage) -> Int {
-        guard let cg = image.cgImage else { return Int(image.size.width * image.size.height * 4) }
-        return cg.bytesPerRow * cg.height
+        previews.setObject(preview, forKey: id as NSUUID, cost: thumbnail.count + image.screenshotMemoryCost)
     }
 
     func update(_ visible: [GalleryTask]) {

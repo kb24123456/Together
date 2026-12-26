@@ -3,6 +3,7 @@ import SwiftUI
 struct TodoDisclosureScrollBehavior: ScrollTargetBehavior {
     let dateBarBottom: CGFloat
     let bottomBarTop: CGFloat?
+    var reservesTrailingSpace = true
     static let scrollReserve: CGFloat = 64
     private static let gradientGap: CGFloat = 24
 
@@ -53,7 +54,7 @@ struct TodoDisclosureScrollBehavior: ScrollTargetBehavior {
         guard context.axes.contains(.vertical) else { return }
         let height = context.containerSize.height
         // A short list can bounce, but should not settle in its empty reserve.
-        if target.anchor == nil, target.rect.height == height,
+        if reservesTrailingSpace, target.anchor == nil, target.rect.height == height,
            context.contentSize.height <= height + Self.scrollReserve {
             target.rect.origin.y = 0
             return

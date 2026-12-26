@@ -1,10 +1,9 @@
 import SwiftUI
 
 /// Each attribute opens directly at its own content in the existing sheet host.
-/// All changes still belong to RoutinesViewModel's editor draft.
+/// The owner chooses a card-local selection or the full-screen editor draft.
 struct PeriodicTaskAttributeSheet: View {
-    let task: PeriodicTask
-    @Bindable var viewModel: RoutinesViewModel
+    @Binding var draft: RoutineInlineDraft
     @State private var page: Page
     @State private var contentHeight: CGFloat = 240
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -13,9 +12,8 @@ struct PeriodicTaskAttributeSheet: View {
 
     private enum Page { case schedule, time, reminder }
 
-    init(task: PeriodicTask, viewModel: RoutinesViewModel, source: TaskAttributeEditorTransitionSource) {
-        self.task = task
-        self.viewModel = viewModel
+    init(draft: Binding<RoutineInlineDraft>, source: TaskAttributeEditorTransitionSource) {
+        _draft = draft
         if source == .periodicTargetTime {
             _contentHeight = State(initialValue: TaskTimePickerSheet.initialHeight)
         }
@@ -40,7 +38,7 @@ struct PeriodicTaskAttributeSheet: View {
                             } else {
                                 PeriodicDayStrip(
                                     cycle: cycle, selection: rule?.timing,
-                                    onSelect: viewModel.updateDraftTargetDay
+                                    onSelect: { draft.updateDraftTargetDay($0) }
                                 )
                                 .id(cycle)
                             }
@@ -57,7 +55,7 @@ struct PeriodicTaskAttributeSheet: View {
                 ) { draft in
                     guard let time = draft.selectedTime else { return }
                     let calendar = PeriodicTimePickerValue.calendar
-                    viewModel.updateDraftTargetTime(
+                    self.draft.updateDraftTargetTime(
                         hour: calendar.component(.hour, from: time),
                         minute: calendar.component(.minute, from: time)
                     )
@@ -91,7 +89,7 @@ struct PeriodicTaskAttributeSheet: View {
                 Button {
                     guard cycle != option else { return }
                     HomeInteractionFeedback.selection()
-                    viewModel.updateDraftCycle(option)
+                    draft.updateDraftCycle(option)
                 } label: {
                     Text(option.title)
                         .font(.callout.weight(cycle == option ? .semibold : .regular))
@@ -152,7 +150,7 @@ struct PeriodicTaskAttributeSheet: View {
         return Button {
             guard !selected else { return }
             HomeInteractionFeedback.selection()
-            viewModel.updateDraftTargetDay(option.timing)
+            draft.updateDraftTargetDay(option.timing)
         } label: {
             Text(option.title)
                 .font(.callout.weight(selected ? .semibold : .regular))
@@ -211,7 +209,7 @@ struct PeriodicTaskAttributeSheet: View {
         if cycle != .daily {
             Button("清除目标日") {
                 HomeInteractionFeedback.selection()
-                viewModel.clearDraftTargetDay()
+                draft.clearDraftTargetDay()
             }
             .buttonStyle(PeriodicPickerClearButtonStyle())
             .disabled(rule?.timing == nil)
@@ -255,7 +253,7 @@ struct PeriodicTaskAttributeSheet: View {
     private func dayButton(_ title: String, _ timing: PeriodicReminderRule.Timing) -> some View {
         Button(title) {
             HomeInteractionFeedback.selection()
-            viewModel.updateDraftTargetDay(timing)
+            draft.updateDraftTargetDay(timing)
         }
     }
 
@@ -265,7 +263,7 @@ struct PeriodicTaskAttributeSheet: View {
             if rule?.hasCompleteTarget(for: cycle) == true {
                 Picker("提醒时间", selection: Binding(
                     get: { rule?.reminderLeadMinutes },
-                    set: { viewModel.updateDraftReminder(leadMinutes: $0) }
+                    set: { draft.updateDraftReminder(leadMinutes: $0) }
                 )) {
                     Text("无提醒").tag(nil as Int?)
                     ForEach([0, 5, 15, 30, 60, 1_440], id: \.self) { minutes in
@@ -299,11 +297,8 @@ struct PeriodicTaskAttributeSheet: View {
         }
     }
 
-    private var cycle: PeriodicCycle { viewModel.activeEditorDraft?.cycle ?? task.cycle }
-    private var rule: PeriodicReminderRule? {
-        if let draft = viewModel.activeEditorDraft { return draft.reminderRules.first }
-        return task.reminderRules.first
-    }
+    private var cycle: PeriodicCycle { draft.cycle }
+    private var rule: PeriodicReminderRule? { draft.reminderRules.first }
     private var dayTitle: String {
         guard let timing = rule?.timing else { return "未设置" }
         let displayed = PeriodicSchedulePickerValues.displayedTiming(timing, cycle: cycle)

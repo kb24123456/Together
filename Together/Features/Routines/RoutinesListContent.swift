@@ -103,6 +103,13 @@ struct RoutinesListContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var cycleIndicatorNamespace
     @State private var cycleAwaitingReveal: PeriodicCycle?
+    @State private var closingCard: UUID?
+    @State private var position = ScrollPosition(idType: UUID.self, edge: .top)
+    @State private var compactRange: CGFloat = 0
+    @State private var collapseReturn: TodoDisclosureScrollBehavior.Return?
+    @State private var closingHeight: CGFloat = 0
+    @Environment(\.homeBottomBarTop) private var bottomBarTop
+    private var expandedID: UUID? { closingCard == nil ? viewModel.heldTaskID : nil }
     @State private var deletingTaskIDs: Set<UUID> = []
 
     private let rowHorizontalInset: CGFloat = AppTheme.spacing.xl
@@ -116,12 +123,13 @@ struct RoutinesListContent: View {
 
     var body: some View {
         ScrollViewReader { scrollProxy in
-            taskScrollView(scrollProxy: scrollProxy)
+            taskScrollView
                 .onChange(of: appContext.router.scrollToTopRevision) { _, _ in
                     guard isPresented else { return }
                     withAnimation(reduceMotion ? nil : .smooth) { scrollProxy.scrollTo(listTopAnchor, anchor: .top) }
                 }
                 .onChange(of: viewModel.selectedCycle) { _, cycle in
+                    discardCard()
                     appContext.router.pendingPeriodicCycle = cycle
                     var transaction = Transaction()
                     transaction.animation = nil
@@ -160,11 +168,15 @@ struct RoutinesListContent: View {
         }
         .onChange(of: isPresented) { _, newValue in
             guard newValue == false else { return }
+            discardCard()
             viewModel.clearTemporaryCycleIfNeeded()
+        }
+        .onChange(of: cardIsUnavailable) { _, unavailable in
+            if unavailable { discardCard() }
         }
         .onDisappear {
             cycleAwaitingReveal = nil
-            viewModel.clearTemporaryCycleIfNeeded()
+            if viewModel.heldTaskID == nil { viewModel.clearTemporaryCycleIfNeeded() }
         }
     }
 
@@ -269,7 +281,7 @@ struct RoutinesListContent: View {
     }
 
     private var periodHeader: some View {
-        let summary = viewModel.summary(for: displayedCycle)
+        let summary = viewModel.currentList
         return HStack(alignment: .center, spacing: AppTheme.hierarchy.spacing.component) {
             VStack(alignment: .leading, spacing: AppTheme.hierarchy.spacing.related) {
                 Text(displayedCycle.currentPeriodPrefix)
@@ -304,7 +316,7 @@ struct RoutinesListContent: View {
         .contentTransition(.numericText())
     }
 
-    private func daysRemainingText(_ summary: RoutineDimensionSummary) -> String {
+    private func daysRemainingText(_ summary: RoutineCycleList) -> String {
         if displayedCycle == .daily {
             return "今天"
         }
@@ -313,11 +325,17 @@ struct RoutinesListContent: View {
 
     // MARK: - Task stream
 
-    private func taskScrollView(scrollProxy: ScrollViewProxy) -> some View {
+    private var taskScrollView: some View {
         VStack(spacing: 0) {
             fixedDimensionHeader
 
             GeometryReader { viewport in
+                let behavior = TodoDisclosureScrollBehavior(
+                    dateBarBottom: viewport.frame(in: .global).minY, bottomBarTop: bottomBarTop,
+                    reservesTrailingSpace: false
+                )
+                let measuringCompactList = viewModel.heldTaskID == nil
+                let cardOpen = expandedID != nil
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         Color.clear
@@ -333,7 +351,7 @@ struct RoutinesListContent: View {
                             .padding(.top, AppTheme.spacing.sm)
                         }
 
-                        taskStream(scrollProxy: scrollProxy)
+                        taskStream
                             .id(displayedCycle)
                             .transition(cycleContentTransition)
 
@@ -341,13 +359,25 @@ struct RoutinesListContent: View {
                             .frame(height: contentBottomPadding)
                             .allowsHitTesting(false)
                     }
+                    .scrollTargetLayout()
                     .padding(.bottom, AppTheme.spacing.md)
                     .frame(
-                        minHeight: viewport.size.height,
+                        minHeight: max(viewport.size.height, closingHeight),
                         alignment: .top
                     )
                 }
                 .modifier(TaskSwipeContainer())
+                .scrollPosition($position)
+                .scrollTargetBehavior(behavior)
+                .onScrollGeometryChange(for: CGFloat?.self) { geometry in
+                    measuringCompactList ? max(0, geometry.contentSize.height - geometry.containerSize.height) : nil
+                } action: { _, range in
+                    if let range { compactRange = range }
+                }
+                .onScrollGeometryChange(for: TodoDisclosureScrollBehavior.Return?.self) { geometry in
+                    guard cardOpen else { return nil }
+                    return TodoDisclosureScrollBehavior.collapseReturn(geometry, compactRange: compactRange)
+                } action: { _, target in collapseReturn = target }
                 .safeAreaPadding(.bottom, 0)
                 .scrollIndicators(.hidden)
                 .applySoftScrollEdgeTransition()
@@ -357,7 +387,7 @@ struct RoutinesListContent: View {
     }
 
     @ViewBuilder
-    private func taskStream(scrollProxy: ScrollViewProxy) -> some View {
+    private var taskStream: some View {
         switch viewModel.taskStreamPresentation {
         case .loading:
             routinesLoadingState
@@ -368,12 +398,13 @@ struct RoutinesListContent: View {
         case .cycleEmpty:
             emptyTabState
         case .content(let currentTasks):
+            let pending = viewModel.currentList.pendingCount
             ForEach(currentTasks.enumerated(), id: \.element.id) { index, task in
                 routineRow(
                     task,
                     index: index,
                     taskCount: currentTasks.count,
-                    scrollProxy: scrollProxy
+                    completed: index >= pending
                 )
             }
         }
@@ -463,31 +494,33 @@ struct RoutinesListContent: View {
         _ task: PeriodicTask,
         index: Int,
         taskCount: Int,
-        scrollProxy: ScrollViewProxy
+        completed: Bool
     ) -> some View {
-        routineTaskRow(
-            task,
-            isDetailPresented: false,
-            isDetailExpanded: false,
-            isDetailCollapsing: false,
-            motion: .compact,
-            cascadeRowCount: 2,
-            scrollProxy: scrollProxy
+        let expanded = expandedID == task.id
+        let outside = expandedID != nil && !expanded
+        let completing = viewModel.isAnimatingCompletion(taskID: task.id)
+        let reopening = viewModel.isAnimatingReopening(taskID: task.id)
+        return RoutinesTaskRow(
+            task: task, viewModel: viewModel, isCompleted: completed,
+            isAnimatingCompletion: completing, isAnimatingReopening: reopening,
+            expanded: expanded,
+            onToggleCard: { toggleCard(task.id) },
+            onEdit: { openEditor(task.id) },
+            onToggleCompletion: {
+                Task { await viewModel.toggleCompletion(taskID: task.id) }
+            }
         )
-        .id(task.id)
-        .padding(
-            EdgeInsets(
-                top: rowTopInset,
-                leading: rowHorizontalInset,
-                bottom: rowBottomInset,
-                trailing: rowHorizontalInset
-            )
-        )
+        .disabled(expanded && (completing || reopening))
+        .padding(.horizontal, TodoInlineLayout.edgeInset)
+        .padding(.vertical, expanded ? TodoInlineLayout.verticalInset : 0)
+        .modifier(TodoInlineSurface(expanded: expanded, route: .periodic(task.id), transition: taskDetailTransition))
+        .padding(.horizontal, rowHorizontalInset - TodoInlineLayout.edgeInset)
+        .padding(.top, expanded && index > 0 ? 10 : rowTopInset)
+        .padding(.bottom, expanded && index + 1 < taskCount ? 12 : rowBottomInset)
         .modifier(
             TaskRowSwipeActions(
                 id: task.id,
-                isEnabled: !viewModel.isAnimatingCompletion(taskID: task.id)
-                    && !viewModel.isAnimatingReopening(taskID: task.id),
+                isEnabled: !completing && !reopening && expandedID == nil && !deletingTaskIDs.contains(task.id),
                 canDelete: viewModel.canDeletePeriodicTask(task),
                 snoozeTitle: viewModel.primaryDeferTitle,
                 snoozeAccessibilityTitle: viewModel.primaryDeferAccessibilityTitle,
@@ -499,10 +532,26 @@ struct RoutinesListContent: View {
                 },
                 onDelete: {
                     requestTaskDeletion(task.id)
-                }
+                },
+                leadingOnly: true
             )
         )
         .frame(maxWidth: .infinity, alignment: .leading)
+        .allowsHitTesting(!outside)
+        .accessibilityHidden(outside)
+        .overlay {
+            if outside {
+                Button {
+                    if let expandedID { toggleCard(expandedID) }
+                } label: {
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+                }
+                .buttonStyle(TaskRowTapStyle())
+                .accessibilityLabel("收起当前任务")
+                .transition(.identity)
+            }
+        }
+        .id(task.id)
         .homeModeTaskWave(progress: taskRowsPresented ? 1 : 0)
         .animation(
             HomeModeTaskTransitionTiming.animation(
@@ -514,16 +563,16 @@ struct RoutinesListContent: View {
             value: taskRowsPresented
         )
         .contextMenu {
-            if viewModel.isCompleted(task) == false,
+            if !outside, !completed,
                viewModel.canEditPeriodicTask(task) {
                 Button {
-                    onOpenTaskDetail(.periodic(task.id))
+                    openEditor(task.id)
                 } label: {
                     Label("编辑", systemImage: "pencil")
                 }
             }
 
-            if viewModel.canDeletePeriodicTask(task) {
+            if !outside, viewModel.canDeletePeriodicTask(task) {
                 Button {
                     HomeInteractionFeedback.selection()
                     Task {
@@ -552,40 +601,60 @@ struct RoutinesListContent: View {
         )
     }
 
-    private func routineTaskRow(
-        _ task: PeriodicTask,
-        isDetailPresented: Bool,
-        isDetailExpanded: Bool,
-        isDetailCollapsing: Bool,
-        motion: TaskExpansionMotion,
-        cascadeRowCount: Int,
-        scrollProxy: ScrollViewProxy
-    ) -> some View {
-        RoutinesTaskRow(
-            task: task,
-            viewModel: viewModel,
-            isAnimatingCompletion: viewModel.isAnimatingCompletion(taskID: task.id),
-            isAnimatingReopening: viewModel.isAnimatingReopening(taskID: task.id),
-            isDetailPresented: isDetailPresented,
-            isDetailExpanded: isDetailExpanded,
-            isDetailCollapsing: isDetailCollapsing,
-            expansionMotion: motion,
-            cascadeRowCount: cascadeRowCount,
-            requestsInitialTitleFocus: false,
-            taskDetailTransition: taskDetailTransition,
-            onOpenDetail: {
-                onOpenTaskDetail(.periodic(task.id))
-            },
-            onToggleCompletion: {
-                Task { await viewModel.toggleCompletion(taskID: task.id) }
-            },
-            onDismissDetail: {},
-            onInlineFocus: { focus in
-                withAnimation(reduceMotion ? nil : .smooth(duration: 0.22, extraBounce: 0)) {
-                    scrollProxy.scrollTo(focus.anchorID(for: task.id), anchor: focus.scrollAnchor)
+    private var cardIsUnavailable: Bool {
+        guard let id = viewModel.heldTaskID else { return false }
+        let list = viewModel.currentList
+        return !list.rows.prefix(list.pendingCount).contains { $0.id == id }
+    }
+
+    private func openEditor(_ id: UUID) {
+        Task { @MainActor in
+            await viewModel.waitForSchedule(id)
+            guard isPresented, appContext.router.currentSurface == .routines,
+                  viewModel.currentList.rows.contains(where: { $0.id == id }) else { return }
+            onOpenTaskDetail(.periodic(id))
+        }
+    }
+
+    private func discardCard() {
+        position = ScrollPosition(idType: UUID.self)
+        closingCard = nil
+        closingHeight = 0
+        viewModel.releaseCard(showFeedback: false)
+    }
+
+    private func toggleCard(_ id: UUID) {
+        HomeInteractionFeedback.soft()
+        let opening = expandedID == nil
+        var transaction = Transaction(animation: reduceMotion ? nil : TodoDisclosureMotion.animation(opening: opening))
+        if opening {
+            withTransaction(transaction) {
+                closingCard = nil
+                closingHeight = 0
+                viewModel.holdCard(id)
+                position.scrollTo(id: id, anchor: .bottom)
+            }
+        } else {
+            let token = UUID()
+            transaction.scrollContentOffsetAdjustmentBehavior = .disabled
+            transaction.addAnimationCompletion(criteria: .removed) {
+                guard closingCard == token else { return }
+                closingHeight = 0
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) {
+                    viewModel.releaseCard(showFeedback: true)
+                    closingCard = nil
                 }
             }
-        )
+            withTransaction(transaction) {
+                closingCard = token
+                position = ScrollPosition(idType: UUID.self)
+                if let collapseReturn {
+                    closingHeight = collapseReturn.minimumHeight
+                    if collapseReturn.targetY == 0 { position.scrollTo(edge: .top) }
+                    else { position.scrollTo(y: collapseReturn.targetY) }
+                }
+            }
+        }
     }
 
     private func requestTaskDeletion(_ taskID: UUID) {
